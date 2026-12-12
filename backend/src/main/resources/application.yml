@@ -1,0 +1,25 @@
+spring:
+  servlet:
+    multipart:
+      max-file-size: 2MB
+      max-request-size: 3MB
+  datasource:
+    url: ${DB_URL}
+    username: tcm_app            # 執行期帳號：無權修改帳本
+    password: ${DB_APP_PASSWORD}
+  flyway:
+    user: ${DB_OWNER_USER:tcm_owner}
+    password: ${DB_OWNER_PASSWORD:}
+    url: ${DB_URL}
+    schemas: core,inventory,catalog
+    default-schema: core
+tcm:
+  jwt-secret: ${JWT_SECRET}      # 至少 32 字元，無預設值
+  token-minutes: 30
+  admin-initial-password: ${ADMIN_INITIAL_PASSWORD:}
+server:
+  error:
+    include-message: never
+management:
+  endpoints.web.exposure.include: health
+logging.level.root: INFO
