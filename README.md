@@ -2,8 +2,6 @@
 
 用虛構的藥廠與示範藥品，練習開新罐、補位、到貨入庫、盤點、效期管理與低量提醒。**請勿放入真實診所或病人資料。**
 
-進度見 `backlog.md`。根目錄 `index.html` 是介面原型，不是系統本體。
-
 ## 啟動練習版
 
 需要：Docker Desktop、JDK 與 Maven、Node.js、Python 3。
