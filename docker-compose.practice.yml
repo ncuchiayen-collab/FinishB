@@ -1,8 +1,0 @@
-# 練習版：與正式資料分開的另一套，用 localhost:8181。不做備份，資料可整套丟掉。用法見 README。
-services:
-  backend:
-    ports: !override ["127.0.0.1:18181:8080"]
-  web:
-    ports: !override ["127.0.0.1:8181:80"]
-  backup:
-    profiles: ["off"]

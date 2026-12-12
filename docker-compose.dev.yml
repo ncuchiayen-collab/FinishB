@@ -1,6 +1,0 @@
-# 開發用設定：免登入切換示範帳號。診所部署「不要」帶這個檔案。
-#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
-services:
-  backend:
-    environment:
-      TCM_DEV_LOGIN: "true"
