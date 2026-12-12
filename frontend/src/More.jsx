@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api.js";
 import { download } from "./csv.js";
 import { Card, ExpiryTag, Table } from "./ui.jsx";
-import { ZN, ZONES, brandGroups, daysFrom, groupName, kindOf, nameOf, sum, total } from "./stock.js";
+import { ZN, ZONES, brandGroups, daysFrom, groupName, kindOf, nameOf, needsRefill, sum, total } from "./stock.js";
 
 export const scopeName = (s) => `${nameOf(s)}${s.maker ? `・${s.maker}` : ""}`;
 const unopened = (s) => s.standby + s.spare + s.central;
@@ -95,11 +95,13 @@ export function Home({ usable, today, scopes, stock, alertDays, user }) {
   const expiring = usable.flatMap((item) => item.batches.map((batch) => ({ item, batch, days: daysFrom(today, batch.expiry) })))
     .filter((r) => r.days <= alertDays);
   const orders = scopes.filter((s) => s.suggested > 0);
-  const refills = usable.filter((i) => sum(i, "S") === 0 && total(i, today) > 0);
+  const refills = usable.filter((i) => needsRefill(i, today));
+  const resets = scopes.filter((s) => s.needsPar);
   const batchName = (r) => `${nameOf(r.item)}${brandGroups(r.item).length > 1 ? `・${r.batch.manufacturer}` : ""}`;
   const gaps = [
     ...refills.map((i) => ({ key: `r:${i.id}`, kind: "待補位", text: nameOf(i) })),
     ...orders.map((s) => ({ key: `o:${s.itemId}:${s.productId}`, kind: "待叫貨", text: scopeName(s) })),
+    ...resets.map((s) => ({ key: `p:${s.itemId}:${s.productId}`, kind: "叫貨點需重設", text: scopeName(s) })),
     ...expiring.map((r) => ({ key: `e:${r.batch.batchId}`, kind: "到期", text: batchName(r) })),
   ];
   const Stat = ({ page, label, value, tone }) => (
@@ -120,6 +122,9 @@ export function Home({ usable, today, scopes, stock, alertDays, user }) {
           )),
           ...orders.map((s) => (
             <tr key={`${s.itemId}-${s.productId}`}><td>{scopeName(s)}</td><td>未開封剩 {unopened(s)} 罐，叫貨點 {s.reorderPoint}</td></tr>
+          )),
+          ...resets.map((s) => (
+            <tr key={`p-${s.itemId}-${s.productId}`}><td>{scopeName(s)}</td><td style={{ whiteSpace: "normal" }}>廠牌狀態改變，叫貨點需要重新設定（目前 {unopened(s)} 罐）</td></tr>
           )),
         ]} />
       </Card>
@@ -409,12 +414,31 @@ export function Order({ scopes, toast, reload }) {
       toast(message);
     } catch (e) {
       toast(e.message);
+      await reload().catch(() => {}); // 多半是別人剛標記過
     } finally {
       busy.current = false;
     }
   };
+  const resets = scopes.filter((s) => s.needsPar);
   return (
     <>
+      {resets.length > 0 && (
+        <Card title="叫貨點需要重新設定">
+          <p className="muted">廠牌的合併／分開狀態改變後，原本的叫貨點與上方目標不再適用。系統不代為決定，請到「主資料與目標量 → 叫貨設定」填寫後儲存。</p>
+          <Table heads={["藥名", "原叫貨點", "本項未開封", "全部廠牌合計", ""]} rows={resets.map((s) => (
+            <tr key={`${s.itemId}-${s.productId}`}>
+              <td><b>{scopeName(s)}</b></td>
+              <td>{s.previousPoint || "—"}</td><td>{unopened(s)}</td><td>{s.itemUnopened}</td>
+              <td>{s.orphanTransit > 0 && (
+                <button onClick={() => send(`/reorder-marks/${s.itemId}/0`, { method: "DELETE" }, "已取消舊標記")}>
+                  取消舊叫貨標記（{s.orphanTransit} 罐）
+                </button>
+              )}</td>
+            </tr>
+          ))} />
+          <p><button onClick={() => { window.location.hash = "master"; }}>前往設定</button></p>
+        </Card>
+      )}
       <Card title="建議叫貨清單">
         <p className="muted">到貨約 1～2 天。「已叫貨」只做標記，不增加庫存。</p>
         <Table heads={["藥名", "類型", "未開封", "叫貨點", "建議叫", ""]} rows={suggest.map((s) => (
@@ -423,7 +447,7 @@ export function Order({ scopes, toast, reload }) {
             <td>{unopened(s)}{s.standby === 0 && <span className="tag amber">原位無待用</span>}</td>
             <td>{s.reorderPoint}</td><td>{s.suggested} 罐</td>
             <td><button onClick={() => send("/reorder-marks",
-              { method: "POST", body: { itemId: s.itemId, productId: s.productId, qty: s.suggested } },
+              { method: "POST", body: { itemId: s.itemId, productId: s.productId, qty: s.suggested, expectedInTransit: s.inTransit } },
               `${scopeName(s)} 已標記叫貨`)}>標記已叫貨</button></td>
           </tr>
         ))} />
@@ -520,7 +544,36 @@ const PARAM_NAMES = {
   "init.mode_open": ["期初建帳", (v) => (v === "true" ? "進行中" : "已結束")],
 };
 
-export function Settings({ params, toast }) {
+function ItemLimits({ usable, post }) {
+  const [edits, setEdits] = useState({});
+  const items = usable.filter((i) => i.active);
+  const value = (item, field) => edits[item.id]?.[field] ?? item[field];
+  const change = (id, field, v) => setEdits((e) => ({ ...e, [id]: { ...e[id], [field]: v } }));
+  const save = async () => {
+    const rows = items.filter((i) => edits[i.id]).map((i) => ({
+      itemId: i.id, maxInUse: Number(value(i, "maxInUse")), maxStandby: Number(value(i, "maxStandby")),
+    }));
+    if (await post("/item-limits", { rows }, "已儲存罐數上限", "PUT")) setEdits({});
+  };
+  return (
+    <Card title="藥品罐數上限">
+      <p className="muted">每種藥各自設定，預設 1 罐。由藥師、管理者或診所助理修改。</p>
+      <Table heads={["藥名", "類型", "使用中最多", "原位待用最多"]} rows={items.map((i) => (
+        <tr key={i.id}>
+          <td>{nameOf(i)}</td><td>{kindOf(i)}</td>
+          {["maxInUse", "maxStandby"].map((f) => (
+            <td key={f}><input type="number" min={1} max={20} style={{ width: 80 }}
+              aria-label={`${nameOf(i)} ${f === "maxInUse" ? "使用中最多" : "原位待用最多"}`}
+              value={value(i, f)} onChange={(e) => change(i.id, f, e.target.value)} /></td>
+          ))}
+        </tr>
+      ))} />
+      <p className="row"><button className="pri" disabled={!Object.keys(edits).length} onClick={save}>儲存罐數上限</button></p>
+    </Card>
+  );
+}
+
+export function Settings({ params, toast, usable, post }) {
   const [users, setUsers] = useState([]);
   useEffect(() => { api("/users").then(setUsers).catch((e) => toast(e.message)); }, [toast]);
   return (
@@ -530,6 +583,7 @@ export function Settings({ params, toast }) {
           <tr key={key}><td>{label}</td><td>{show(params[key] ?? "")}</td></tr>
         ))} />
       </Card>
+      <ItemLimits usable={usable} post={post} />
       <Card title="帳號">
         <Table heads={["姓名", "角色"]} rows={users.map((u, i) => (
           <tr key={i}><td>{u.displayName}</td><td>{u.roles.map((r) => ROLE_NAMES[r]).join("、")}</td></tr>

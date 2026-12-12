@@ -12,7 +12,7 @@ import tcm.inventory.StockService;
 class ReplenishController {
 
     record Pars(List<ReplenishService.Par> rows) {}
-    record Order(long itemId, long productId, int qty) {}
+    record Order(long itemId, long productId, int qty, Integer expectedInTransit) {}
     record Task(long itemId, long productId) {}
     record Restock(long itemId, long productId, int qty, Long batchId, String reason) {}
 
@@ -35,7 +35,7 @@ class ReplenishController {
     @PostMapping("/reorder-marks")
     @ResponseStatus(HttpStatus.CREATED)
     void mark(@AuthenticationPrincipal User actor, @RequestBody Order body) {
-        replenish.mark(actor, body.itemId(), body.productId(), body.qty());
+        replenish.mark(actor, body.itemId(), body.productId(), body.qty(), body.expectedInTransit());
     }
 
     @DeleteMapping("/reorder-marks/{itemId}/{productId}")

@@ -49,6 +49,13 @@ class CatalogController {
         catalog.editItem(actor.id(), id, body);
     }
 
+    record ItemLimits(List<CatalogService.Limits> rows) {}
+
+    @PutMapping("/item-limits")
+    void itemLimits(@AuthenticationPrincipal User actor, @RequestBody ItemLimits body) {
+        catalog.setLimits(actor.id(), body.rows());
+    }
+
     @PostMapping("/items/{id}/{action:activate|deactivate}")
     void itemActive(@AuthenticationPrincipal User actor, @PathVariable long id, @PathVariable String action) {
         catalog.setItemActive(actor.id(), id, action.equals("activate"));

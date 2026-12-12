@@ -93,6 +93,85 @@ class ReplenishTest extends AbstractIT {
     }
 
     @Test
+    void changingPoolingKeepsAReminderUntilParsAreSetAgain() {
+        String token = tokenOf("DISPENSER");
+        String assistant = tokenOf("ASSISTANT");
+        Drug d = drug(token);
+        request(HttpMethod.POST, "/products/confirm", tokenOf("PHARMACIST"),
+                Map.of("ids", List.of(d.product()), "substitutable", true), 200);
+        par(assistant, d.item(), 0, 3, 6, 12, 200);
+        long second = product(token, d.item(), d.maker(), "新廠牌");
+        var first = scope(token, d.item(), d.product());
+        assertThat(first.get("needsPar").asBoolean()).isTrue();
+        assertThat(first.get("previousPoint").asInt()).isEqualTo(6);
+        assertThat(first.get("reorderPoint").asInt()).isZero(); // 不替人決定新數字（IR-7）
+        assertThat(scope(token, d.item(), second).get("needsPar").asBoolean()).isTrue();
+        par(assistant, d.item(), d.product(), 3, 6, 12, 200);
+        par(assistant, d.item(), second, 0, 0, 0, 200); // 填 0 也算看過
+        assertThat(scope(token, d.item(), d.product()).get("needsPar").asBoolean()).isFalse();
+        assertThat(scope(token, d.item(), second).get("needsPar").asBoolean()).isFalse();
+    }
+
+    @Test
+    void twoPeopleCountingTheSameShortageDeductItOnce() {
+        String token = tokenOf("DISPENSER");
+        String pharmacist = tokenOf("PHARMACIST");
+        Drug d = drug(token);
+        init(token, d.product(), 0, 0, 10);
+        long batch = db.sql("SELECT id FROM inventory.batch WHERE product_id = ?").param(d.product())
+                .query(Long.class).single();
+        var counted = Map.of("batchId", batch, "zone", "C", "counted", 9);
+        request(HttpMethod.PUT, "/stocktakes", token, counted, 200);
+        request(HttpMethod.PUT, "/stocktakes", pharmacist, counted, 200);
+        var post = Map.of("zone", "C", "reason", "破損");
+        request(HttpMethod.POST, "/stocktakes/post", token, post, 200);
+        assertThat(request(HttpMethod.GET, "/stocktakes?zone=C", pharmacist, null, 200).get(0)
+                .get("needsRecount").asBoolean()).isTrue();
+        request(HttpMethod.POST, "/stocktakes/post", pharmacist, post, 409);
+        assertThat(db.sql("SELECT sum(qty)::int FROM inventory.stock_balance WHERE batch_id = ?").param(batch)
+                .query(Integer.class).single()).isEqualTo(9);
+    }
+
+    @Test
+    void eachDrugHasItsOwnJarLimits() {
+        String token = tokenOf("DISPENSER");
+        String pharmacist = tokenOf("PHARMACIST");
+        Drug d = drug(token);
+        var two = Map.of("rows", List.of(Map.of("itemId", d.item(), "maxInUse", 2, "maxStandby", 2)));
+        request(HttpMethod.PUT, "/item-limits", token, two, 403);
+        request(HttpMethod.PUT, "/item-limits", pharmacist,
+                Map.of("rows", List.of(Map.of("itemId", d.item(), "maxInUse", 0, "maxStandby", 1))), 400);
+        request(HttpMethod.PUT, "/item-limits", pharmacist, two, 200);
+        init(token, d.product(), 2, 3, 0);
+        var open = Map.of("itemId", d.item());
+        request(HttpMethod.POST, "/movements/open", token, open, 201);
+        request(HttpMethod.POST, "/movements/open", token, open, 201); // 第二罐使用中，不必先用完
+        assertThat(jars(d, "A")).isEqualTo(2);
+        request(HttpMethod.POST, "/movements/refill", token, open, 201);
+        request(HttpMethod.POST, "/movements/refill", token, open, 201);
+        request(HttpMethod.POST, "/movements/refill", token, open, 409);
+        request(HttpMethod.POST, "/movements/open", token, open, 201); // 已達上限：記一罐用完再開
+        assertThat(jars(d, "A")).isEqualTo(2);
+        request(HttpMethod.POST, "/movements/empty", token, open, 201);
+        assertThat(jars(d, "A")).isEqualTo(1);
+        // 調低上限後仍可作業，只是不能再放進去
+        request(HttpMethod.PUT, "/item-limits", pharmacist,
+                Map.of("rows", List.of(Map.of("itemId", d.item(), "maxInUse", 1, "maxStandby", 1))), 200);
+        request(HttpMethod.POST, "/movements/open", token, open, 201);
+        assertThat(jars(d, "A")).isEqualTo(1);
+        request(HttpMethod.POST, "/movements/refill", token, open, 201);
+        request(HttpMethod.POST, "/movements/refill", token, open, 409);
+    }
+
+    private int jars(Drug d, String zone) {
+        return db.sql("""
+                        SELECT coalesce(sum(b.qty), 0)::int FROM inventory.stock_balance b
+                        JOIN inventory.location l ON l.id = b.location_id JOIN inventory.batch t ON t.id = b.batch_id
+                        WHERE t.product_id = ? AND l.zone = ?""")
+                .params(d.product(), zone).query(Integer.class).single();
+    }
+
+    @Test
     void restockSuggestionsAndOrderMarks() {
         String token = tokenOf("DISPENSER");
         String assistant = tokenOf("ASSISTANT");
@@ -103,7 +182,11 @@ class ReplenishTest extends AbstractIT {
         par(assistant, d.item(), d.product(), 8, 5, 12, 200);
         assertThat(scope(token, d.item(), d.product()).get("suggested").asInt()).isEqualTo(9); // S3.4
         request(HttpMethod.POST, "/reorder-marks", assistant,
-                Map.of("itemId", d.item(), "productId", d.product(), "qty", 9), 201);
+                Map.of("itemId", d.item(), "productId", d.product(), "qty", 9, "expectedInTransit", 0), 201);
+        // 同一個畫面再按一次（或另一台裝置也按）不累加
+        request(HttpMethod.POST, "/reorder-marks", assistant,
+                Map.of("itemId", d.item(), "productId", d.product(), "qty", 9, "expectedInTransit", 0), 409);
+        assertThat(scope(token, d.item(), d.product()).get("inTransit").asInt()).isEqualTo(9);
         assertThat(scope(token, d.item(), d.product()).get("suggested").asInt()).isZero();
         request(HttpMethod.POST, "/movements/receive", assistant, Map.of("productId", d.product(), "lotNo", "R2",
                 "expiry", FAR, "qty", 4), 201);

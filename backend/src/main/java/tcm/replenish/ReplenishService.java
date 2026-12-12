@@ -32,7 +32,8 @@ class ReplenishService {
     record Scope(long itemId, long productId, String name, String processing, String type, String maker,
                  List<Long> products, int target, int reorderPoint, int orderUpTo,
                  int standby, int spare, int central, int inTransit, int suggested,
-                 String claimedBy, boolean claimedByMe) {}
+                 String claimedBy, boolean claimedByMe,
+                 boolean needsPar, int previousPoint, int itemUnopened, int orphanTransit) {}
     record Par(Long itemId, Long productId, Integer target, Integer reorderPoint, Integer orderUpTo) {}
 
     private record Key(long itemId, long productId) {}
@@ -67,6 +68,7 @@ class ReplenishService {
                 : stock.receiptsAfter(marks.values().stream().map(Mark::at).min(Instant::compareTo).orElseThrow());
 
         var result = new ArrayList<Scope>();
+        var quantityOfItem = new java.util.HashMap<Long, Integer>();
         for (var item : catalog.items()) { // 已是單方在前、注音順序
             if (!item.active()) continue;
             var own = products.getOrDefault(item.id(), List.of());
@@ -82,10 +84,28 @@ class ReplenishService {
                 int s = held.stream().mapToInt(StockService.Quantity::s).sum();
                 int b = held.stream().mapToInt(StockService.Quantity::b).sum();
                 int c = held.stream().mapToInt(StockService.Quantity::c).sum();
-                Mark mark = marks.get(key);
-                int transit = mark == null ? 0 : Math.max(0, mark.qty() - receipts.stream()
-                        .filter(r -> ids.contains(r.productId()) && r.recordedAt().isAfter(mark.at()))
-                        .mapToInt(StockService.Receipt::qty).sum());
+                // 合併計算時，分開期間留下的各廠牌標記一起算
+                int transit = marks.entrySet().stream()
+                        .filter(e -> e.getKey().itemId() == item.id()
+                                && (group.getKey() == 0 || e.getKey().productId() == group.getKey()))
+                        .mapToInt(e -> pending(e.getValue(),
+                                e.getKey().productId() == 0 ? ids : List.of(e.getKey().productId()), receipts))
+                        .sum();
+                // 合併／分開狀態改變後找不到原本的設定：不猜數字，列出來請人重設（IR-7）
+                var others = pars.entrySet().stream()
+                        .filter(e -> e.getKey().itemId() == item.id() && !e.getKey().equals(key)).toList();
+                boolean needsPar = !pars.containsKey(key) && others.stream()
+                        .anyMatch(e -> e.getValue().reorderPoint() > 0 || e.getValue().target() > 0);
+                Values pooledBefore = pars.get(new Key(item.id(), 0));
+                int previousPoint = !needsPar ? 0 : group.getKey() != 0
+                        ? (pooledBefore == null ? 0 : pooledBefore.reorderPoint())
+                        : others.stream().mapToInt(e -> e.getValue().reorderPoint()).sum();
+                Mark pooledMark = group.getKey() == 0 ? null : marks.get(new Key(item.id(), 0));
+                int orphan = pooledMark == null ? 0 : pending(pooledMark,
+                        own.stream().map(CatalogService.Product::id).toList(), receipts);
+                int itemUnopened = quantityOfItem.computeIfAbsent(item.id(), x -> own.stream()
+                        .flatMap(p -> quantities.getOrDefault(p.id(), List.of()).stream())
+                        .mapToInt(q -> q.s() + q.b() + q.c()).sum());
                 int total = s + b + c;
                 int suggested = par.reorderPoint() > 0 && total + transit <= par.reorderPoint()
                         ? Math.max(0, par.orderUpTo() - total - transit) : 0;
@@ -97,7 +117,8 @@ class ReplenishService {
                 result.add(new Scope(item.id(), group.getKey(), item.name(), item.processing(), item.type(),
                         group.getKey() == 0 ? null : group.getValue().get(0).manufacturer(), ids,
                         par.target(), par.reorderPoint(), par.orderUpTo(), s, b, c, transit, suggested,
-                        claim == null ? null : claim.name(), claim != null && claim.userId() == viewer));
+                        claim == null ? null : claim.name(), claim != null && claim.userId() == viewer,
+                        needsPar, previousPoint, itemUnopened, orphan));
             }
         }
         return result;
@@ -107,19 +128,21 @@ class ReplenishService {
     public void savePars(User actor, List<Par> rows) {
         if (rows == null || rows.size() > 2000) throw error(BAD_REQUEST, "資料不正確");
         Map<Key, Values> before = pars();
-        var scopes = scopes(actor.id()).stream().map(x -> new Key(x.itemId(), x.productId())).collect(Collectors.toSet());
+        var scopes = scopes(actor.id()).stream()
+                .collect(Collectors.toMap(x -> new Key(x.itemId(), x.productId()), x -> x.needsPar()));
         for (Par row : rows) {
             if (row.itemId() == null || row.productId() == null || !valid(row.target())
                     || !valid(row.reorderPoint()) || !valid(row.orderUpTo())) {
                 throw error(BAD_REQUEST, "目標量需為 0～999 的整數");
             }
             Key key = new Key(row.itemId(), row.productId());
-            if (!scopes.contains(key)) throw error(CONFLICT, "廠牌確認狀態已變動，請重新整理");
+            if (!scopes.containsKey(key)) throw error(CONFLICT, "廠牌確認狀態已變動，請重新整理");
             if (row.reorderPoint() > 0 && row.orderUpTo() <= row.reorderPoint()) {
                 throw error(BAD_REQUEST, "「叫到幾罐」要大於叫貨點");
             }
             var values = new Values(row.target(), row.reorderPoint(), row.orderUpTo());
-            if (values.equals(before.getOrDefault(key, new Values(0, 0, 0)))) continue;
+            // 需要重設的項目即使填 0 也存下來，表示已經看過
+            if (!scopes.get(key) && values.equals(before.getOrDefault(key, new Values(0, 0, 0)))) continue;
             db.sql("""
                     INSERT INTO replenish.par_policy(item_id, product_id, target_spare, reorder_point, order_up_to, updated_by)
                     VALUES (?, ?, ?, ?, ?, ?)
@@ -135,10 +158,17 @@ class ReplenishService {
 
     /** 標記已叫貨：只避免重複提醒，不增加庫存。到貨入庫後自動扣抵。 */
     @Transactional
-    public void mark(User actor, long itemId, long productId, int qty) {
+    public void mark(User actor, long itemId, long productId, int qty, Integer expectedInTransit) {
         if (qty < 1 || qty > 999) throw error(BAD_REQUEST, "罐數需為 1～999");
         catalog.lockItemForStock(itemId);
         Scope scope = scope(actor.id(), itemId, productId);
+        // 畫面上看到的在途罐數不符，代表已經有人（或自己剛剛）標記過
+        if (expectedInTransit == null || expectedInTransit != scope.inTransit()) {
+            throw error(CONFLICT, "已叫貨數量已變動（目前 " + scope.inTransit() + " 罐），請確認後再標記");
+        }
+        if (productId == 0) {
+            db.sql("DELETE FROM replenish.reorder_mark WHERE item_id = ? AND product_id <> 0").param(itemId).update();
+        }
         db.sql("""
                 INSERT INTO replenish.reorder_mark(item_id, product_id, qty, marked_by) VALUES (?, ?, ?, ?)
                 ON CONFLICT (item_id, product_id) DO UPDATE
@@ -149,8 +179,10 @@ class ReplenishService {
 
     @Transactional
     public void unmark(User actor, long itemId, long productId) {
-        int removed = db.sql("DELETE FROM replenish.reorder_mark WHERE item_id = ? AND product_id = ?")
-                .params(Arrays.asList(itemId, productId)).update();
+        // 合併計算的標記（0）取消時，連同分開期間留下的一起清掉；分開計算時只清自己那筆
+        boolean pooled = scopes(actor.id()).stream().anyMatch(x -> x.itemId() == itemId && x.productId() == 0);
+        int removed = db.sql("DELETE FROM replenish.reorder_mark WHERE item_id = ? AND (product_id = ? OR ?)")
+                .params(Arrays.asList(itemId, productId, productId == 0 && pooled)).update();
         if (removed > 0) {
             audit.record(actor.id(), "ORDER_UNMARK", "reorder_mark", itemId + ":" + productId, null, null);
         }
@@ -214,6 +246,12 @@ class ReplenishService {
     private Scope scope(long viewer, long itemId, long productId) {
         return scopes(viewer).stream().filter(x -> x.itemId() == itemId && x.productId() == productId).findFirst()
                 .orElseThrow(() -> error(CONFLICT, "廠牌確認狀態已變動，請重新整理"));
+    }
+
+    private static int pending(Mark mark, List<Long> ids, List<StockService.Receipt> receipts) {
+        return Math.max(0, mark.qty() - receipts.stream()
+                .filter(r -> ids.contains(r.productId()) && r.recordedAt().isAfter(mark.at()))
+                .mapToInt(StockService.Receipt::qty).sum());
     }
 
     private Map<Key, Values> pars() {

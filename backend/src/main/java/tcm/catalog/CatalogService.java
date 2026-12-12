@@ -24,7 +24,9 @@ import tcm.core.AuditService;
 public class CatalogService {
 
     public record Item(long id, String code, String name, String type, String processing, String zhuyin,
-                       String category, String note, boolean active) {}
+                       String category, String note, boolean active, int maxInUse, int maxStandby) {}
+    /** 使用中、原位待用的罐數上限。 */
+    public record Limits(Long itemId, Integer maxInUse, Integer maxStandby) {}
     public record NewItem(String name, String type, String processing, String zhuyin, String category, String note) {}
     public record ItemEdit(String zhuyin, String category, String note) {}
     public record Created(long id, String code, List<String> similar) {}
@@ -38,7 +40,7 @@ public class CatalogService {
     private static final Set<String> TYPES = Set.of("HERB", "EXTRACT_SINGLE", "EXTRACT_FORMULA");
     private static final String SYMBOLS = "ㄅㄆㄇㄈㄉㄊㄋㄌㄍㄎㄏㄐㄑㄒㄓㄔㄕㄖㄗㄘㄙㄧㄨㄩㄚㄛㄜㄝㄞㄟㄠㄡㄢㄣㄤㄥㄦ";
     private static final String ITEM_COLUMNS = "id, code, std_name AS name, item_type AS type, processing, "
-            + "zhuyin_key AS zhuyin, category, note, active";
+            + "zhuyin_key AS zhuyin, category, note, active, max_in_use, max_standby";
 
     private final JdbcClient db;
     private final AuditService audit;
@@ -117,6 +119,32 @@ public class CatalogService {
         db.sql("UPDATE catalog.item SET zhuyin_key = ?, category = ?, note = ? WHERE id = ?")
                 .params(Arrays.asList(key, optional(in.category(), "分類", 50), optional(in.note(), "備註", 500), id)).update();
         audit.record(actor, "UPDATE", "item", String.valueOf(id), before, in);
+    }
+
+    public Limits limits(long itemId) {
+        return db.sql("SELECT id AS item_id, max_in_use, max_standby FROM catalog.item WHERE id = ?")
+                .param(itemId).query(Limits.class).optional()
+                .orElseThrow(() -> error(NOT_FOUND, "找不到藥品"));
+    }
+
+    @Transactional
+    public void setLimits(long actor, List<Limits> rows) {
+        if (rows == null || rows.size() > 2000) throw error(BAD_REQUEST, "資料不正確");
+        for (Limits row : rows.stream().sorted(Comparator.comparing(Limits::itemId)).toList()) {
+            if (row.itemId() == null || !validLimit(row.maxInUse()) || !validLimit(row.maxStandby())) {
+                throw error(BAD_REQUEST, "罐數上限需為 1～20 的整數");
+            }
+            lockItemForStock(row.itemId());
+            Limits before = limits(row.itemId());
+            if (before.equals(row)) continue;
+            db.sql("UPDATE catalog.item SET max_in_use = ?, max_standby = ? WHERE id = ?")
+                    .params(row.maxInUse(), row.maxStandby(), row.itemId()).update();
+            audit.record(actor, "UPDATE", "item_limits", String.valueOf(row.itemId()), before, row);
+        }
+    }
+
+    private static boolean validLimit(Integer value) {
+        return value != null && value >= 1 && value <= 20;
     }
 
     @Transactional

@@ -73,6 +73,8 @@ class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/v1/items", "/api/v1/manufacturers",
                                 "/api/v1/products", "/api/v1/imports").hasAnyRole("DISPENSER", "PHARMACIST")
                         .requestMatchers(HttpMethod.PUT, "/api/v1/items/*").hasAnyRole("DISPENSER", "PHARMACIST")
+                        .requestMatchers(HttpMethod.PUT, "/api/v1/item-limits")
+                            .hasAnyRole("PHARMACIST", "MANAGER", "ASSISTANT")
                         .anyRequest().denyAll())
                 .addFilterBefore(bearerFilter(tokens, users), UsernamePasswordAuthenticationFilter.class)
                 .build();

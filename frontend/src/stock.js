@@ -12,8 +12,9 @@ export const good = (item, zone, today) =>
 export const total = (item, today) => good(item, "S", today) + good(item, "B", today) + good(item, "C", today);
 export const fefo = (item, zone, today) =>
   item.batches.find((b) => b[zone.toLowerCase()] > 0 && b.expiry >= today);
+// 原位待用未達這個藥品的上限，而且後面還有罐可以補
 export const needsRefill = (item, today) =>
-  sum(item, "S") === 0 && good(item, "B", today) + good(item, "C", today) > 0;
+  sum(item, "S") < item.maxStandby && good(item, "B", today) + good(item, "C", today) > 0;
 
 /** 區網是 http，不能用 crypto.randomUUID。 */
 const newKey = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;

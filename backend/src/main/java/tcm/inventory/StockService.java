@@ -165,8 +165,13 @@ public class StockService {
         if (standby.expiry().isBefore(today())) {
             throw error(CONFLICT, "E-BATCH-EXPIRED：原位那罐已過期，請先到效期管理報廢");
         }
+        int over = batches.stream().mapToInt(Batch::a).sum() - catalog.limits(itemId).maxInUse() + 1;
         for (Batch used : batches) {
-            if (used.a() > 0) move(op, "EMP", used.batchId(), "A", null, used.a(), null, null);
+            int take = Math.min(over, used.a());
+            if (take > 0) {
+                move(op, "EMP", used.batchId(), "A", null, take, null, null);
+                over -= take;
+            }
         }
         move(op, "OPN", standby.batchId(), "S", "A", 1, null, null);
         return finish(op);
@@ -181,7 +186,7 @@ public class StockService {
         if (op == null) return replay("EMP", key, actor, in);
         List<Batch> used = batchesOf(itemId).stream().filter(x -> x.a() > 0).toList();
         if (used.isEmpty()) throw error(CONFLICT, "E-STOCK-NEGATIVE：使用中沒有罐");
-        used.forEach(x -> move(op, "EMP", x.batchId(), "A", null, x.a(), null, null));
+        move(op, "EMP", used.get(0).batchId(), "A", null, 1, null, null); // 一次記一罐
         return finish(op);
     }
 
@@ -218,7 +223,10 @@ public class StockService {
         Op op = begin("RPL", key, actor, in.occurredAt(), itemId, in);
         if (op == null) return replay("RPL", key, actor, in);
         List<Batch> batches = batchesOf(itemId);
-        if (batches.stream().anyMatch(x -> x.s() > 0)) throw error(CONFLICT, "E-SPOT-OCCUPIED：原位已有一罐");
+        int limit = catalog.limits(itemId).maxStandby();
+        if (batches.stream().mapToInt(Batch::s).sum() >= limit) {
+            throw error(CONFLICT, "E-SPOT-OCCUPIED：原位待用已滿（最多 " + limit + " 罐）");
+        }
         LocalDate today = today();
         for (String zone : in.from() == null ? List.of("B", "C") : List.of("B")) {
             var source = batches.stream() // 已依效期排序
@@ -425,6 +433,13 @@ public class StockService {
     public int postCounts(User actor, String key, String zone, String rawReason) {
         checkZone(zone);
         record Line(long batchId, long locationId, int counted, int book, boolean needsRecount) {}
+        db.sql("""
+                        SELECT d.batch_id FROM inventory.stocktake_draft d
+                        JOIN inventory.location l ON l.id = d.location_id
+                        WHERE d.actor_id = ? AND l.zone = ?""")
+                .params(actor.id(), zone).query(Long.class).list().stream()
+                .map(id -> batchRef(id).itemId()).distinct().sorted() // 依藥品編號固定取鎖順序
+                .forEach(catalog::lockItemForStock);
         List<Line> lines = db.sql("""
                         SELECT d.batch_id, d.location_id, d.counted_qty AS counted, d.book_qty AS book,
                                """ + STALE + """
@@ -434,17 +449,16 @@ public class StockService {
                 .params(actor.id(), zone).query(Line.class).list();
         if (lines.isEmpty()) throw error(CONFLICT, "沒有要送出的盤點資料");
         if (lines.stream().anyMatch(Line::needsRecount)) {
-            throw error(CONFLICT, "有補登異動發生在清點之前，標示的列請重盤");
+            throw error(CONFLICT, "清點後帳面已被補登或更正，標示的列請重盤");
         }
         List<Line> differences = lines.stream().filter(x -> x.counted() != x.book()).toList();
         String reason = text(rawReason, 200);
         if (!differences.isEmpty() && reason == null) throw error(BAD_REQUEST, "E-REASON-REQUIRED：請選擇差異原因");
 
-        var byItem = new TreeMap<Long, List<Line>>(); // 依藥品編號固定取鎖順序
+        var byItem = new TreeMap<Long, List<Line>>();
         for (Line line : differences) {
             byItem.computeIfAbsent(batchRef(line.batchId()).itemId(), x -> new ArrayList<>()).add(line);
         }
-        byItem.keySet().forEach(catalog::lockItemForStock);
         byItem.forEach((itemId, itemLines) -> {
             Op op = begin("ADJ", key + ":" + itemId, actor, null, itemId, zone);
             if (op == null) return;
@@ -466,7 +480,8 @@ public class StockService {
     private static final String STALE = """
             EXISTS(SELECT 1 FROM inventory.stock_movement m WHERE m.batch_id = d.batch_id
                    AND d.location_id IN (m.from_location_id, m.to_location_id)
-                   AND m.recorded_at > d.input_at AND m.occurred_at < d.input_at)""";
+                   AND m.recorded_at > d.input_at
+                   AND (m.occurred_at < d.input_at OR m.move_type IN ('ADJ', 'REV')))""";
 
     private static void checkZone(String zone) {
         if (zone == null || !List.of("A", "S", "B", "C").contains(zone)) {
@@ -583,6 +598,7 @@ public class StockService {
                     VALUES (?, ?, ?, ?)
                     ON CONFLICT (batch_id, location_id) DO UPDATE SET qty = b.qty + excluded.qty""")
                     .params(batchId, toId, qty, op.actor()).update();
+            if (to.equals("A") || to.equals("S")) requireRoom(op.itemId(), to);
         }
         db.sql("""
                 INSERT INTO inventory.stock_movement(move_type, batch_id, from_location_id, to_location_id, qty,
@@ -593,10 +609,16 @@ public class StockService {
                 .update();
     }
 
+    private void requireRoom(long itemId, String zone) {
+        var limits = catalog.limits(itemId);
+        int limit = zone.equals("A") ? limits.maxInUse() : limits.maxStandby();
+        if (batchesOf(itemId).stream().mapToInt(x -> x.in(zone)).sum() > limit) {
+            throw error(CONFLICT, "E-SPOT-OCCUPIED：" + (zone.equals("A") ? "使用中" : "原位待用") + "最多 " + limit + " 罐");
+        }
+    }
+
     private Result finish(Op op) {
         List<Batch> batches = batchesOf(op.itemId());
-        if (batches.stream().mapToInt(Batch::a).sum() > 1) throw error(CONFLICT, "E-SPOT-OCCUPIED：使用中最多 1 罐");
-        if (batches.stream().mapToInt(Batch::s).sum() > 1) throw error(CONFLICT, "E-SPOT-OCCUPIED：原位待用最多 1 罐");
         LocalDate today = today();
         int unopened = batches.stream().filter(x -> !x.expiry().isBefore(today))
                 .mapToInt(x -> x.s() + x.b() + x.c()).sum();

@@ -16,7 +16,7 @@ export default function Stock({ page, stock, params, scopes, user, reload, toast
   const busy = useRef(false);
 
   /** 送出一個庫存作業。過帳成功回傳 true（即使之後重讀畫面失敗）。 */
-  const post = async (path, body, message) => {
+  const post = async (path, body, message, method = "POST") => {
     if (busy.current) return false;
     const late = body && back.on && path.startsWith("/movements");
     if (late && !back.at) {
@@ -29,7 +29,7 @@ export default function Stock({ page, stock, params, scopes, user, reload, toast
     try {
       let result;
       try {
-        result = await api(path, { method: "POST", body: payload, key: keyFor(signature) });
+        result = await api(path, { method, body: payload, key: keyFor(signature) });
         settle(signature);
       } catch (e) {
         settle(signature, e);
@@ -143,13 +143,13 @@ function Open({ shown, today, finder, post }) {
               onClick={() => post("/movements/refill", { itemId: i.id, from: "B" }, `${nameOf(i)} 已從上方備用移到原位待用`)}>
               上方備用 → 原位待用
             </button>
-            {sum(i, "A") > 0 && sum(i, "S") === 0 && (
+            {sum(i, "A") > 0 && (sum(i, "S") === 0 || i.maxInUse > 1) && (
               <button style={{ width: "100%", marginTop: 8 }}
                 onClick={() => post("/movements/empty", { itemId: i.id }, `${nameOf(i)} 使用中罐已記為用完`)}>
-                使用中罐已用完
+                {i.maxInUse > 1 ? "使用中一罐已用完" : "使用中罐已用完"}
               </button>
             )}
-            {sum(i, "S") === 0 && <div className="row" style={{ marginTop: 8 }}><span className="tag amber">待補位</span></div>}
+            {sum(i, "S") < i.maxStandby && <div className="row" style={{ marginTop: 8 }}><span className="tag amber">待補位</span></div>}
           </div>
         ))}
         {!shown.length && <Empty />}
@@ -397,13 +397,13 @@ function Init({ usable, shown, today, finder, post, toast, params, reload }) {
         </div>
         <div className="row" style={{ marginTop: 10 }}>
           {ZONES.map((z) => (
-            <label key={z}>{ZN[z]} <input type="number" min={0} max={z === "A" || z === "S" ? 1 : undefined}
+            <label key={z}>{ZN[z]} <input type="number" min={0} max={z === "A" ? item?.maxInUse : z === "S" ? item?.maxStandby : undefined}
               style={{ width: 80 }} {...bind(z)} /></label>
           ))}
         </div>
         <p className="row">
           <button className="pri" onClick={submit}>登錄這一批</button>
-          <span className="muted">使用中、原位待用各最多 1 罐。</span>
+          <span className="muted">這個藥品使用中最多 {item?.maxInUse ?? 1} 罐、原位待用最多 {item?.maxStandby ?? 1} 罐。</span>
         </p>
       </Card>
       <Card title="尚未建帳">

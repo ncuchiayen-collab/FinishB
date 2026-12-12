@@ -24,7 +24,7 @@ class StockController {
     record ProductView(long id, String manufacturer, String tradeName, String pack, boolean confirmed,
                        boolean substitutable) {}
     record ItemView(long id, String name, String processing, String type, String zhuyin, boolean active,
-                    List<ProductView> products, List<BatchView> batches) {}
+                    int maxInUse, int maxStandby, List<ProductView> products, List<BatchView> batches) {}
     record Stock(LocalDate today, List<ItemView> items) {}
     record Movement(long id, String type, String itemName, String processing, String manufacturer, String lot,
                     LocalDate expiry, int qty, String from, String to, String reason, String actor,
@@ -54,7 +54,7 @@ class StockController {
         var batches = stock.allBatches().stream()
                 .collect(Collectors.groupingBy(b -> byProduct.get(b.productId()).itemId()));
         return new Stock(StockService.today(), catalog.items().stream().map(i -> new ItemView(
-                i.id(), i.name(), i.processing(), i.type(), i.zhuyin(), i.active(),
+                i.id(), i.name(), i.processing(), i.type(), i.zhuyin(), i.active(), i.maxInUse(), i.maxStandby(),
                 products.getOrDefault(i.id(), List.of()).stream().filter(CatalogService.Product::active)
                         .map(p -> new ProductView(p.id(), p.manufacturer(), p.tradeName(),
                                 p.packSize().stripTrailingZeros().toPlainString() + " " + p.packUnit(),
