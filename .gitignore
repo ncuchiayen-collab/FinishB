@@ -1,0 +1,13 @@
+# 密碼與金鑰
+.env
+.env.*
+!.env.example
+.claude/settings.local.json
+# 建置產物
+target/
+node_modules/
+*.log
+# 備份檔含資料庫內容
+backups/
+# 來源 Word 檔（同名 .md 已納管）
+*.docx

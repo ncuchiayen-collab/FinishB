@@ -1,0 +1,78 @@
+name: tcm-inventory
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: tcm
+      POSTGRES_USER: tcm_owner
+      POSTGRES_PASSWORD: ${DB_OWNER_PASSWORD:?請先建立 .env}
+      DB_APP_PASSWORD: ${DB_APP_PASSWORD:?請先建立 .env}
+      TZ: Asia/Taipei
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+      - ./deploy/db-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # 用 TCP 檢查：初次建庫的暫時伺服器只開 socket，避免太早判定就緒
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U tcm_owner -d tcm"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # 一次性：以資料表擁有者身分套用遷移後結束
+  migrate:
+    image: flyway/flyway:10
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      FLYWAY_URL: jdbc:postgresql://db:5432/tcm
+      FLYWAY_USER: tcm_owner
+      FLYWAY_PASSWORD: ${DB_OWNER_PASSWORD}
+      FLYWAY_SCHEMAS: core,inventory
+      FLYWAY_DEFAULT_SCHEMA: core
+    volumes:
+      - ./backend/src/main/resources/db/migration:/flyway/sql:ro
+    command: migrate
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/tcm
+      DB_APP_PASSWORD: ${DB_APP_PASSWORD}
+      SPRING_FLYWAY_ENABLED: "false"
+      JWT_SECRET: ${JWT_SECRET:?請先建立 .env}
+      ADMIN_INITIAL_PASSWORD: ${ADMIN_INITIAL_PASSWORD:-}
+      TZ: Asia/Taipei
+    ports:
+      - "127.0.0.1:18180:8080"   # 僅本機；開放區網前須先啟用 HTTPS
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/actuator/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy   # 等資料表建好才備份
+    environment:
+      PGHOST: db
+      PGUSER: tcm_owner
+      PGDATABASE: tcm
+      PGPASSWORD: ${DB_OWNER_PASSWORD}
+      TZ: Asia/Taipei
+    volumes:
+      - ./deploy/scripts:/scripts:ro
+      - ./backups:/backups
+    entrypoint: ["sh", "/scripts/backup-loop.sh"]
+
+volumes:
+  dbdata:
