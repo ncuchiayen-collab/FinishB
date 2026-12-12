@@ -7,7 +7,7 @@ import { Card } from "./ui.jsx";
 
 // 選單與 Mockup 相同；尚未接資料庫的頁面先標示未開放
 const PAGES = {
-  home: "首頁", open: "開新罐", refill: "待補位／上方補貨", order: "叫貨建議", search: "藥品查詢",
+  home: "首頁", open: "開新罐", refill: "待補位／上方補貨", order: "低量提醒", search: "藥品查詢",
   receive: "到貨入庫", init: "期初建帳", expiry: "效期管理", adjust: "盤點・調撥", master: "主資料與目標量",
   log: "異動紀錄", settings: "參數與帳號",
 };

@@ -51,7 +51,7 @@ public class StockService {
     record Correction(String lotNo, LocalDate expiry, String reason) {}
     record Transfer(Long batchId, String from, String to, int qty, LocalDateTime occurredAt) {}
     record Dispose(Long batchId, String zone, Integer qty, String reason, LocalDateTime occurredAt) {}
-    public record Count(long batchId, int counted, boolean needsRecount) {}
+    public record Count(long batchId, int counted, boolean needsRecount, boolean differs) {}
     /** 未過期罐數（依廠牌品項）。 */
     public record Quantity(long productId, int s, int b, int c) {}
     public record Receipt(long productId, int qty, Instant recordedAt) {}
@@ -393,7 +393,7 @@ public class StockService {
 
     /** 輸入實盤數的當下記住帳面數；counted 空白代表取消這一列。 */
     @Transactional
-    public void saveCount(User actor, long batchId, String zone, Integer counted) {
+    public boolean saveCount(User actor, long batchId, String zone, Integer counted) {
         checkZone(zone);
         BatchRef batch = batchRef(batchId);
         catalog.lockItemForStock(batch.itemId());
@@ -401,7 +401,7 @@ public class StockService {
         if (counted == null) {
             db.sql("DELETE FROM inventory.stocktake_draft WHERE actor_id = ? AND batch_id = ? AND location_id = ?")
                     .params(actor.id(), batchId, location).update();
-            return;
+            return false;
         }
         if (counted < 0 || counted > MAX_QTY) throw error(BAD_REQUEST, "罐數需為 0～" + MAX_QTY);
         int book = db.sql("SELECT coalesce(sum(qty), 0)::int FROM inventory.stock_balance WHERE batch_id = ? AND location_id = ?")
@@ -412,6 +412,7 @@ public class StockService {
                 ON CONFLICT (actor_id, batch_id, location_id)
                 DO UPDATE SET counted_qty = excluded.counted_qty, book_qty = excluded.book_qty, input_at = now()""")
                 .params(actor.id(), batchId, location, counted, book).update();
+        return counted != book;
     }
 
     /** 這個人在這一區尚未送出的盤點列（超過 24 小時的作廢）。 */
@@ -422,7 +423,7 @@ public class StockService {
                 .param(actor.id()).update();
         return db.sql("""
                         SELECT d.batch_id, d.counted_qty AS counted, """ + STALE + """
-                        AS needs_recount
+                        AS needs_recount, d.counted_qty <> d.book_qty AS differs
                         FROM inventory.stocktake_draft d JOIN inventory.location l ON l.id = d.location_id
                         WHERE d.actor_id = ? AND l.zone = ? ORDER BY d.batch_id""")
                 .params(actor.id(), zone).query(Count.class).list();
@@ -430,7 +431,7 @@ public class StockService {
 
     /** 依輸入當下的差額過 ADJ（不覆寫餘額）；任一列有問題就整張不過帳。 */
     @Transactional
-    public int postCounts(User actor, String key, String zone, String rawReason) {
+    public int postCounts(User actor, String key, String zone, Map<Long, String> rawReasons) {
         checkZone(zone);
         record Line(long batchId, long locationId, int counted, int book, boolean needsRecount) {}
         db.sql("""
@@ -452,8 +453,14 @@ public class StockService {
             throw error(CONFLICT, "清點後帳面已被補登或更正，標示的列請重盤");
         }
         List<Line> differences = lines.stream().filter(x -> x.counted() != x.book()).toList();
-        String reason = text(rawReason, 200);
-        if (!differences.isEmpty() && reason == null) throw error(BAD_REQUEST, "E-REASON-REQUIRED：請選擇差異原因");
+        var reasons = new java.util.HashMap<Long, String>(); // 依批次：每個不符的列各自留原因（IR-6）
+        for (Line line : differences) {
+            String reason = text(rawReasons == null ? null : rawReasons.get(line.batchId()), 200);
+            if (reason == null || reason.equals("其他")) {
+                throw error(BAD_REQUEST, "E-REASON-REQUIRED：請在數量不符的列填差異原因");
+            }
+            reasons.put(line.batchId(), reason);
+        }
 
         var byItem = new TreeMap<Long, List<Line>>();
         for (Line line : differences) {
@@ -466,7 +473,7 @@ public class StockService {
                 int delta = line.counted() - line.book();
                 if (delta > 0) requireActive(batchRef(line.batchId()).productId());
                 move(op, "ADJ", line.batchId(), delta < 0 ? zone : null, delta > 0 ? zone : null,
-                        Math.abs(delta), reason, null);
+                        Math.abs(delta), reasons.get(line.batchId()), null);
             }
             finish(op);
         });

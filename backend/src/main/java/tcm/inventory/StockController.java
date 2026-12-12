@@ -67,7 +67,7 @@ class StockController {
     }
 
     record Counted(Long batchId, String zone, Integer counted) {}
-    record PostCounts(String zone, String reason) {}
+    record PostCounts(String zone, Map<Long, String> reasons) {}
 
     @GetMapping("/stocktakes")
     List<StockService.Count> counts(@AuthenticationPrincipal User actor, @RequestParam String zone) {
@@ -75,14 +75,15 @@ class StockController {
     }
 
     @PutMapping("/stocktakes")
-    void saveCount(@AuthenticationPrincipal User actor, @RequestBody Counted body) {
-        stock.saveCount(actor, body.batchId(), body.zone(), body.counted());
+    Map<String, Boolean> saveCount(@AuthenticationPrincipal User actor, @RequestBody Counted body) {
+        // 只回報符不符合，不回帳面數（盲盤）
+        return Map.of("differs", stock.saveCount(actor, body.batchId(), body.zone(), body.counted()));
     }
 
     @PostMapping("/stocktakes/post")
     Map<String, Integer> postCounts(@AuthenticationPrincipal User actor, @RequestHeader("Idempotency-Key") String key,
                                     @RequestBody PostCounts body) {
-        return Map.of("adjusted", stock.postCounts(actor, key, body.zone(), body.reason()));
+        return Map.of("adjusted", stock.postCounts(actor, key, body.zone(), body.reasons()));
     }
 
     /** 最近的異動；匯出時可要求更多筆。 */

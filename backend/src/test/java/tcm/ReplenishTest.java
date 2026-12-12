@@ -123,7 +123,7 @@ class ReplenishTest extends AbstractIT {
         var counted = Map.of("batchId", batch, "zone", "C", "counted", 9);
         request(HttpMethod.PUT, "/stocktakes", token, counted, 200);
         request(HttpMethod.PUT, "/stocktakes", pharmacist, counted, 200);
-        var post = Map.of("zone", "C", "reason", "破損");
+        var post = Map.of("zone", "C", "reasons", Map.of(batch, "破損"));
         request(HttpMethod.POST, "/stocktakes/post", token, post, 200);
         assertThat(request(HttpMethod.GET, "/stocktakes?zone=C", pharmacist, null, 200).get(0)
                 .get("needsRecount").asBoolean()).isTrue();
@@ -212,17 +212,23 @@ class ReplenishTest extends AbstractIT {
         init(token, d.product(), 1, 10, 0);
         long batch = db.sql("SELECT id FROM inventory.batch WHERE product_id = ?").param(d.product())
                 .query(Long.class).single();
-        request(HttpMethod.PUT, "/stocktakes", token, Map.of("batchId", batch, "zone", "B", "counted", 9), 200);
+        // 只回報符不符合
+        assertThat(request(HttpMethod.PUT, "/stocktakes", token,
+                Map.of("batchId", batch, "zone", "B", "counted", 10), 200).get("differs").asBoolean()).isFalse();
+        assertThat(request(HttpMethod.PUT, "/stocktakes", token,
+                Map.of("batchId", batch, "zone", "B", "counted", 9), 200).get("differs").asBoolean()).isTrue();
         // 清點後又移走 1 罐：差額仍以清點當下為準（S5.2）
         request(HttpMethod.POST, "/movements/transfer", token,
                 Map.of("batchId", batch, "from", "B", "to", "C", "qty", 1), 201);
         request(HttpMethod.POST, "/stocktakes/post", token, Map.of("zone", "B"), 400);
-        assertThat(request(HttpMethod.POST, "/stocktakes/post", token, Map.of("zone", "B", "reason", "破損"), 200)
+        request(HttpMethod.POST, "/stocktakes/post", token,
+                Map.of("zone", "B", "reasons", Map.of(batch, "其他")), 400); // 選其他要寫理由
+        assertThat(request(HttpMethod.POST, "/stocktakes/post", token, Map.of("zone", "B", "reasons", Map.of(batch, "其他：櫃子整理")), 200)
                 .get("adjusted").asInt()).isEqualTo(1);
         assertThat(db.sql("""
                         SELECT sum(b.qty)::int FROM inventory.stock_balance b JOIN inventory.location l ON l.id = b.location_id
                         WHERE b.batch_id = ? AND l.zone = 'B'""").param(batch).query(Integer.class).single()).isEqualTo(8);
-        request(HttpMethod.POST, "/stocktakes/post", token, Map.of("zone", "B", "reason", "破損"), 409);
+        request(HttpMethod.POST, "/stocktakes/post", token, Map.of("zone", "B", "reasons", Map.of(batch, "其他：櫃子整理")), 409);
         request(HttpMethod.GET, "/stocktakes?zone=B", tokenOf("ASSISTANT"), null, 403);
         request(HttpMethod.GET, "/users", token, null, 200);
     }

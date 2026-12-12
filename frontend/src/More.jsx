@@ -81,7 +81,7 @@ function NewGaps({ username, today, gaps }) {
       style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.35)", display: "grid", placeItems: "center", zIndex: 20 }}>
       <div className="card" style={{ maxWidth: 420, width: "90%", maxHeight: "80vh", overflow: "auto" }}>
         <h2>待處理提醒</h2>
-        {["待補位", "待叫貨", "到期"].map((kind) => {
+        {["待補位", "低量", "叫貨點需重設", "到期"].map((kind) => {
           const list = fresh.filter((g) => g.kind === kind);
           return list.length > 0 && <p key={kind}><b>{kind} {list.length} 項</b><br />{list.map((g) => g.text).join("、")}</p>;
         })}
@@ -100,7 +100,7 @@ export function Home({ usable, today, scopes, stock, alertDays, user }) {
   const batchName = (r) => `${nameOf(r.item)}${brandGroups(r.item).length > 1 ? `・${r.batch.manufacturer}` : ""}`;
   const gaps = [
     ...refills.map((i) => ({ key: `r:${i.id}`, kind: "待補位", text: nameOf(i) })),
-    ...orders.map((s) => ({ key: `o:${s.itemId}:${s.productId}`, kind: "待叫貨", text: scopeName(s) })),
+    ...orders.map((s) => ({ key: `o:${s.itemId}:${s.productId}`, kind: "低量", text: scopeName(s) })),
     ...resets.map((s) => ({ key: `p:${s.itemId}:${s.productId}`, kind: "叫貨點需重設", text: scopeName(s) })),
     ...expiring.map((r) => ({ key: `e:${r.batch.batchId}`, kind: "到期", text: batchName(r) })),
   ];
@@ -112,7 +112,7 @@ export function Home({ usable, today, scopes, stock, alertDays, user }) {
       <NewGaps username={user.username} today={today} gaps={gaps} />
       <div className="stats">
         <Stat page="refill" label="待補位" value={refills.length} tone="amber" />
-        <Stat page="order" label="待叫貨" value={orders.length} tone="red" />
+        <Stat page="order" label="低量提醒" value={orders.length} tone="red" />
         <Stat page="expiry" label={`${alertDays} 天內到期／過期`} value={expiring.length} tone="amber" />
       </div>
       <Card title="需要優先處理">
@@ -439,7 +439,7 @@ export function Order({ scopes, toast, reload }) {
           <p><button onClick={() => { window.location.hash = "master"; }}>前往設定</button></p>
         </Card>
       )}
-      <Card title="建議叫貨清單">
+      <Card title="低量提醒">
         <p className="muted">到貨約 1～2 天。「已叫貨」只做標記，不增加庫存。</p>
         <Table heads={["藥名", "類型", "未開封", "叫貨點", "建議叫", ""]} rows={suggest.map((s) => (
           <tr key={`${s.itemId}-${s.productId}`}>
@@ -452,8 +452,8 @@ export function Order({ scopes, toast, reload }) {
           </tr>
         ))} />
         {suggest.length > 0 && (
-          <p><button onClick={() => download("叫貨清單", ["藥名", "類型", "未開封", "叫貨點", "建議叫"],
-            suggest.map((s) => [scopeName(s), kindOf(s), unopened(s), s.reorderPoint, s.suggested]))}>匯出叫貨清單</button></p>
+          <p><button onClick={() => download("低量提醒清單", ["藥名", "類型", "未開封", "叫貨點", "建議叫"],
+            suggest.map((s) => [scopeName(s), kindOf(s), unopened(s), s.reorderPoint, s.suggested]))}>匯出低量提醒清單</button></p>
         )}
       </Card>
       <Card title="已叫貨、未到貨">
@@ -468,20 +468,32 @@ export function Order({ scopes, toast, reload }) {
   );
 }
 
+const COUNT_REASONS = ["漏登記", "破損", "找不到", "其他"];
+const reasonText = ({ pick = "", other = "" }) => {
+  if (pick !== "其他") return pick;
+  return other.trim() ? `其他：${other.trim()}` : "";
+};
+
 export function Stocktake({ usable, post, toast }) {
   const [zone, setZone] = useState("B");
   const [values, setValues] = useState({});
   const [stale, setStale] = useState([]);
-  const [reason, setReason] = useState("");
+  const [differs, setDiffers] = useState([]); // 實盤與帳面不符的批次（不顯示帳面數）
+  const [unsaved, setUnsaved] = useState([]);
+  const [reasons, setReasons] = useState({});
   const saving = useRef(Promise.resolve());
   const typed = useRef(new Set()); // 只有真的重打過數字才重記帳面數
+  const failed = useRef(new Set());
 
   const load = useCallback(async (z) => {
     const lines = await api(`/stocktakes?zone=${z}`);
     setValues(Object.fromEntries(lines.map((l) => [l.batchId, String(l.counted)])));
     setStale(lines.filter((l) => l.needsRecount).map((l) => l.batchId));
+    setDiffers(lines.filter((l) => l.differs).map((l) => l.batchId));
   }, []);
   useEffect(() => { load(zone).catch((e) => toast(e.message)); }, [zone, load, toast]);
+
+  const without = (id) => (list) => list.filter((x) => x !== id);
 
   // 離開欄位就存：帳面數以輸入當下為準
   const save = (batchId) => {
@@ -489,18 +501,39 @@ export function Stocktake({ usable, post, toast }) {
     const raw = values[batchId] ?? "";
     saving.current = saving.current.then(async () => {
       try {
-        await api("/stocktakes", { method: "PUT", body: { batchId, zone, counted: raw === "" ? null : Number(raw) } });
-        setStale((list) => list.filter((id) => id !== batchId));
+        const result = await api("/stocktakes",
+          { method: "PUT", body: { batchId, zone, counted: raw === "" ? null : Number(raw) } });
+        failed.current.delete(batchId);
+        setUnsaved(without(batchId));
+        setStale(without(batchId));
+        setDiffers((list) => (result.differs ? [...without(batchId)(list), batchId] : without(batchId)(list)));
       } catch (e) {
+        failed.current.add(batchId);
+        typed.current.add(batchId); // 下次離開欄位再存一次
+        setUnsaved((list) => [...without(batchId)(list), batchId]);
         toast(e.message);
       }
     });
   };
 
+  const pickZone = (z) => {
+    if (z === zone) return;
+    typed.current.clear();
+    failed.current.clear();
+    setValues({});
+    setStale([]);
+    setDiffers([]);
+    setUnsaved([]);
+    setReasons({});
+    setZone(z);
+  };
+
   const submit = async () => {
     await saving.current;
-    if (await post("/stocktakes/post", { zone, reason }, (r) => (r.adjusted ? `已更新 ${r.adjusted} 筆庫存` : "清點完成，沒有差異"))) {
-      setReason("");
+    if (failed.current.size) return toast("有罐數沒有存成功，請重新輸入標示「未儲存」的欄位");
+    const body = { zone, reasons: Object.fromEntries(Object.entries(reasons).map(([id, r]) => [id, reasonText(r)])) };
+    if (await post("/stocktakes/post", body, (r) => (r.adjusted ? `已更新 ${r.adjusted} 筆庫存` : "清點完成，沒有差異"))) {
+      setReasons({});
     }
     await load(zone).catch((e) => toast(e.message));
   };
@@ -508,30 +541,52 @@ export function Stocktake({ usable, post, toast }) {
   const rows = usable.flatMap((item) => item.batches
     .filter((b) => b[zone.toLowerCase()] > 0 || values[b.batchId] !== undefined)
     .map((batch) => ({ item, batch })));
+  const setReason = (id, patch) => setReasons((r) => ({ ...r, [id]: { ...r[id], ...patch } }));
 
   return (
     <Card title="盤點">
       <div className="row seg">
-        {ZONES.map((z) => <button key={z} className={z === zone ? "on" : ""} onClick={() => { setValues({}); setZone(z); }}>{ZN[z]}</button>)}
+        {ZONES.map((z) => <button key={z} className={z === zone ? "on" : ""} onClick={() => pickZone(z)}>{ZN[z]}</button>)}
       </div>
-      <Table heads={["藥名", "批號", "實盤罐數"]} rows={rows.map(({ item, batch }) => (
-        <tr key={batch.batchId}>
-          <td>{nameOf(item)}{brandGroups(item).length > 1 ? `・${batch.manufacturer}` : ""}</td><td>{batch.lot}</td>
-          <td>
-            <input type="number" min={0} style={{ width: 100 }} value={values[batch.batchId] ?? ""}
-              onChange={(e) => { typed.current.add(batch.batchId); setValues((v) => ({ ...v, [batch.batchId]: e.target.value })); }}
-              onBlur={() => save(batch.batchId)} />
-            {stale.includes(batch.batchId) && <span className="tag red">請重盤</span>}
-          </td>
-        </tr>
-      ))} />
+      <Table heads={["藥名", "批號", "實盤罐數"]} rows={rows.map(({ item, batch }) => {
+        const id = batch.batchId;
+        const label = `${nameOf(item)} ${batch.lot}`;
+        return (
+          <tr key={id}>
+            <td>{nameOf(item)}{brandGroups(item).length > 1 ? `・${batch.manufacturer}` : ""}</td><td>{batch.lot}</td>
+            <td>
+              <div className="row">
+                <input type="number" min={0} style={{ width: 100 }} aria-label={`${label} 實盤罐數`} value={values[id] ?? ""}
+                  onChange={(e) => {
+                    typed.current.add(id);
+                    setValues((v) => ({ ...v, [id]: e.target.value }));
+                    setDiffers(without(id));
+                  }}
+                  onBlur={() => save(id)} />
+                {differs.includes(id) && (
+                  <>
+                    <span className="tag amber">數量不符</span>
+                    <select aria-label={`${label} 差異原因`} value={reasons[id]?.pick ?? ""}
+                      onChange={(e) => setReason(id, { pick: e.target.value })}>
+                      <option value="">請選擇差異原因</option>
+                      {COUNT_REASONS.map((r) => <option key={r}>{r}</option>)}
+                    </select>
+                    {reasons[id]?.pick === "其他" && (
+                      <input maxLength={60} style={{ width: 240 }} placeholder="請填寫理由" aria-label={`${label} 其他理由`}
+                        value={reasons[id]?.other ?? ""} onChange={(e) => setReason(id, { other: e.target.value })} />
+                    )}
+                  </>
+                )}
+                {stale.includes(id) && <span className="tag red">請重盤</span>}
+                {unsaved.includes(id) && <span className="tag red">未儲存</span>}
+              </div>
+            </td>
+          </tr>
+        );
+      })} />
       <p className="row">
-        <label>差異原因 <select value={reason} onChange={(e) => setReason(e.target.value)}>
-          <option value="">請選擇</option>
-          {["漏登記", "破損", "找不到", "其他"].map((r) => <option key={r}>{r}</option>)}
-        </select></label>
         <button className="pri" onClick={submit}>送出並更新庫存</button>
-        <span className="muted">帳面數量隱藏（盲盤）。空白列不列入。</span>
+        <span className="muted">帳面數量隱藏（盲盤）。空白列不列入。數量不符的列需選差異原因。</span>
       </p>
     </Card>
   );
