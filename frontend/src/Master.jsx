@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api.js";
+import { ParSettings } from "./More.jsx";
 import { Card, Table } from "./ui.jsx";
 
 const TABS = ["藥品", "廠牌品項", "匯入", "叫貨設定"];
@@ -49,9 +50,7 @@ export default function Master({ toast }) {
       {tab === "藥品" && <Items items={data.items} run={run} />}
       {tab === "廠牌品項" && <Products {...data} run={run} toast={toast} />}
       {tab === "匯入" && <Import run={run} toast={toast} />}
-      {tab === "叫貨設定" && (
-        <Card title="叫貨設定"><p className="muted">叫貨點與目標量要等庫存功能完成後開放。</p></Card>
-      )}
+      {tab === "叫貨設定" && <ParSettings toast={toast} />}
     </>
   );
 }

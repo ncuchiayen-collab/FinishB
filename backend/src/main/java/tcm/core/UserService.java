@@ -68,6 +68,17 @@ public class UserService implements ApplicationRunner {
                                 .param(id).query(String.class).list()));
     }
 
+    public record Account(String displayName, List<String> roles) {}
+
+    /** 啟用中的帳號（不含登入名稱與密碼）。 */
+    public List<Account> accounts() {
+        record Row(long id, String name) {}
+        return db.sql("SELECT id, display_name AS name FROM core.app_user WHERE active ORDER BY id")
+                .query(Row.class).list().stream()
+                .map(r -> new Account(r.name(), db.sql("SELECT role FROM core.user_role WHERE user_id = ? ORDER BY role")
+                        .param(r.id()).query(String.class).list())).toList();
+    }
+
     public Map<Long, String> displayNames() {
         record Row(long id, String name) {}
         return db.sql("SELECT id, display_name AS name FROM core.app_user").query(Row.class).list()

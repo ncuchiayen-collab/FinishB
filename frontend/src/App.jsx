@@ -11,9 +11,8 @@ const PAGES = {
   receive: "到貨入庫", init: "期初建帳", expiry: "效期管理", adjust: "盤點・調撥", master: "主資料與目標量",
   log: "異動紀錄", settings: "參數與帳號",
 };
-const STOCK_PAGES = ["open", "refill", "receive", "init", "expiry", "adjust", "log"];
 const ROLE_NAMES = { DISPENSER: "調劑人員", PHARMACIST: "藥師", MANAGER: "管理者", ASSISTANT: "診所助理" };
-const pageFromHash = () => (window.location.hash.slice(1) in PAGES ? window.location.hash.slice(1) : "master");
+const pageFromHash = () => (window.location.hash.slice(1) in PAGES ? window.location.hash.slice(1) : "home");
 
 export default function App() {
   const [page, setPage] = useState(pageFromHash);
@@ -30,8 +29,9 @@ export default function App() {
   }, []);
 
   const reload = useCallback(async () => {
-    const [stock, movements, list] = await Promise.all(["/stock", "/movements", "/params"].map((p) => api(p)));
-    const fresh = { stock: { ...stock, movements }, params: Object.fromEntries(list.map((p) => [p.key, p.value])) };
+    const [stock, movements, list, scopes] = await Promise.all(
+      ["/stock", "/movements", "/params", "/reorder-suggestions"].map((p) => api(p)));
+    const fresh = { stock: { ...stock, movements }, scopes, params: Object.fromEntries(list.map((p) => [p.key, p.value])) };
     setData(fresh);
     return fresh;
   }, []);
@@ -62,6 +62,8 @@ export default function App() {
 
   const pending = data ? data.stock.items.filter((i) => needsRefill(i, data.stock.today)).length : 0;
 
+  const orders = data ? data.scopes.filter((s) => s.suggested > 0).length : 0;
+
   return (
     <>
       <div className="app">
@@ -71,11 +73,11 @@ export default function App() {
             <button key={key} className={key === page ? "on" : ""} onClick={() => { window.location.hash = key; }}>
               {title}
               {key === "refill" && pending > 0 && <span className="tag amber">{pending}</span>}
+              {key === "order" && orders > 0 && <span className="tag amber">{orders}</span>}
             </button>
           ))}
         </nav>
         <main>
-          <div className="draft">開發版：免登入切換示範帳號。這裡的資料會寫進資料庫，庫存異動不能刪除，只能沖銷。</div>
           <header>
             <h1>{PAGES[page]}</h1>
             {users && (
@@ -98,13 +100,9 @@ export default function App() {
           )}
           {user && (page === "master" ? (
             <Master key={user.username} toast={toast} />
-          ) : STOCK_PAGES.includes(page) ? (
-            data && <Stock key={`${page}-${user.username}`} page={page} stock={data.stock} params={data.params}
-              reload={reload} toast={toast} />
           ) : (
-            <Card title="尚未開放">
-              <p className="muted">這一頁之後才會接上。畫面設計請看 Mockup（localhost:8123）。</p>
-            </Card>
+            data && <Stock key={`${page}-${user.username}`} page={page} stock={data.stock} params={data.params}
+              scopes={data.scopes} user={user} reload={reload} toast={toast} />
           ))}
         </main>
       </div>

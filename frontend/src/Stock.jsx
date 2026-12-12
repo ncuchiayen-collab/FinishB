@@ -1,19 +1,16 @@
 import { useRef, useState } from "react";
 import { api } from "./api.js";
-import { Card, Table } from "./ui.jsx";
+import { download } from "./csv.js";
+import { Home, Log, Order, Search, Settings, Stocktake, UpperRestock, useDispose, useReason } from "./More.jsx";
+import { Card, ExpiryTag, Table } from "./ui.jsx";
 import {
-  ZN, ZONES, ZY, daysFrom, fefo, good, kindOf, nameOf, keyFor, needsRefill, settle, sum, total,
+  ZN, ZONES, ZY, brandGroups, daysFrom, fefo, groupName, kindOf, nameOf, keyFor, needsRefill, settle, sum, total,
 } from "./stock.js";
 
 const BACK_PAGES = ["open", "refill", "receive", "adjust"];
-const TYPES = {
-  INI: "期初", RCV: "到貨入庫", TRF: "調撥", RPL: "補位", OPN: "開新罐",
-  EMP: "用罄", DSP: "報廢", ADJ: "盤點調整", REV: "沖銷",
-};
-const REASONS = ["過期", "破損", "受潮變質", "召回"];
 
 /** 所有庫存頁共用：找藥條件、補登時間、送出作業。換頁時整個重建，補登因此自動結束。 */
-export default function Stock({ page, stock, params, reload, toast }) {
+export default function Stock({ page, stock, params, scopes, user, reload, toast }) {
   const [filter, setFilter] = useState({ kind: "全部", zy: "" });
   const [back, setBack] = useState({ on: false, at: "" });
   const busy = useRef(false);
@@ -21,7 +18,7 @@ export default function Stock({ page, stock, params, reload, toast }) {
   /** 送出一個庫存作業。過帳成功回傳 true（即使之後重讀畫面失敗）。 */
   const post = async (path, body, message) => {
     if (busy.current) return false;
-    const late = body && back.on && BACK_PAGES.includes(page);
+    const late = body && back.on && path.startsWith("/movements");
     if (late && !back.at) {
       toast("請填紙本紀錄的實際時間");
       return false;
@@ -42,8 +39,8 @@ export default function Stock({ page, stock, params, reload, toast }) {
         return false;
       }
       const fresh = await reload().catch(() => null);
-      const undo = result.movementId ? () => reverse(result.movementId) : undefined;
-      const text = result.replayed ? "這筆先前已經記過，沒有重複記帳"
+      const undo = result?.movementId ? () => reverse(result.movementId) : undefined;
+      const text = result?.replayed ? "這筆先前已經記過，沒有重複記帳"
         : typeof message === "function" ? message(result) : message;
       if (!fresh) toast(`${text ?? "已記帳"}（畫面更新失敗，請重新整理）`);
       else if (text) toast(text, undo);
@@ -60,8 +57,12 @@ export default function Stock({ page, stock, params, reload, toast }) {
   const shown = usable.filter(
     (i) => (filter.kind === "全部" || kindOf(i) === filter.kind) && (!filter.zy || i.zhuyin[0] === filter.zy));
   const finder = <Finder items={usable} filter={filter} setFilter={setFilter} />;
-  const shared = { stock, today, usable, shown, finder, post, reverse, toast, params, reload };
-  const View = { open: Open, refill: Refill, receive: Receive, init: Init, expiry: Expiry, adjust: Adjust, log: Log }[page];
+  const alertDays = Math.max(...(params["expiry.alert_days"] ?? "90").split(",").map(Number));
+  const shared = { stock, today, usable, shown, finder, post, reverse, toast, params, reload, scopes, alertDays, user };
+  const View = {
+    home: Home, open: Open, refill: Refill, order: Order, search: Search, receive: Receive, init: Init,
+    expiry: Expiry, adjust: Adjust, log: Log, settings: Settings,
+  }[page];
 
   return (
     <>
@@ -114,7 +115,13 @@ const Pick = ({ items, value, onPick, mark }) => (
 const Empty = () => <p className="muted">沒有符合的藥品。請先到「主資料與目標量」建檔。</p>;
 
 function Open({ shown, today, finder, post }) {
-  const opened = (item) => (result) => `${nameOf(item)} 已開新罐，未開封剩 ${result.unopened} 罐`;
+  // 開掉的是原位那罐；廠牌分開計算時，訊息只報那個廠牌剩幾罐
+  const opened = (item) => {
+    const groups = brandGroups(item);
+    const standby = item.batches.find((b) => b.s > 0);
+    const group = groups.length > 1 ? groups.find((g) => g.productId === standby?.productId) : null;
+    return (result) => `${group ? groupName(group) : nameOf(item)} 已開新罐，未開封剩 ${group ? total(group, today) - 1 : result.unopened} 罐`;
+  };
   return (
     <>
       {finder}
@@ -123,13 +130,25 @@ function Open({ shown, today, finder, post }) {
         {shown.filter((i) => i.active).map((i) => (
           <div className="herb" key={i.id}>
             <h3>{nameOf(i)}<span className="tag gray">{kindOf(i)}</span></h3>
-            <div className="num">{total(i, today)}<span className="muted"> 罐未開封</span></div>
-            <div className="zones">{ZONES.map((z) => <div key={z}>{ZN[z]}<b>{sum(i, z)}</b></div>)}</div>
+            {brandGroups(i).map((g) => (
+              <div key={g.productId ?? 0}>
+                {g.maker && <div><b>{g.maker}</b></div>}
+                <div className="num">{total(g, today)}<span className="muted"> 罐未開封</span></div>
+                <div className="zones">{ZONES.map((z) => <div key={z}>{ZN[z]}<b>{sum(g, z)}</b></div>)}</div>
+              </div>
+            ))}
+            {brandGroups(i).length > 1 && <p className="muted">廠牌尚未確認可替代，分開計算。</p>}
             <button className="pri" onClick={() => post("/movements/open", { itemId: i.id }, opened(i))}>開新罐</button>
             <button style={{ width: "100%", marginTop: 8 }}
               onClick={() => post("/movements/refill", { itemId: i.id, from: "B" }, `${nameOf(i)} 已從上方備用移到原位待用`)}>
               上方備用 → 原位待用
             </button>
+            {sum(i, "A") > 0 && sum(i, "S") === 0 && (
+              <button style={{ width: "100%", marginTop: 8 }}
+                onClick={() => post("/movements/empty", { itemId: i.id }, `${nameOf(i)} 使用中罐已記為用完`)}>
+                使用中罐已用完
+              </button>
+            )}
             {sum(i, "S") === 0 && <div className="row" style={{ marginTop: 8 }}><span className="tag amber">待補位</span></div>}
           </div>
         ))}
@@ -139,8 +158,15 @@ function Open({ shown, today, finder, post }) {
   );
 }
 
-function Refill({ usable, today, post, toast }) {
+function Refill({ usable, today, post, toast, scopes, reload }) {
+  const totals = (i) => brandGroups(i).map((g) => `${g.maker ? `${g.maker} ` : ""}${total(g, today)}`).join("、");
+  const lotText = (i, batch) => (brandGroups(i).length > 1 ? `${batch.manufacturer}・${batch.lot}` : batch.lot);
   const list = usable.filter((i) => needsRefill(i, today));
+  const exportList = () => download("待補位清單", ["藥名", "批號", "效期", "從哪裡拿", "未開封總量"], list.map((i) => {
+    const zone = fefo(i, "B", today) ? "B" : "C";
+    const batch = fefo(i, zone, today);
+    return [nameOf(i), lotText(i, batch), batch.expiry, ZN[zone], totals(i)];
+  }));
   const refill = (i) => post("/movements/refill", { itemId: i.id }, `${nameOf(i)} 已補位`);
   const all = async () => {
     let done = 0;
@@ -160,18 +186,17 @@ function Refill({ usable, today, post, toast }) {
           return (
             <tr key={i.id}>
               <td><b>{nameOf(i)}</b></td>
-              <td>{batch.lot}<br /><span className="muted">效期 {batch.expiry}</span></td>
+              <td>{lotText(i, batch)}<br /><span className="muted">效期 {batch.expiry}</span></td>
               <td>{ZN[zone]}・{kindOf(i)}區</td>
-              <td>{total(i, today)}</td>
+              <td>{totals(i)}</td>
               <td><button className="pri" onClick={() => refill(i)}>已補位</button></td>
             </tr>
           );
         })} />
         {list.length > 1 && <p><button onClick={all}>全部已補位（{list.length} 項）</button></p>}
+        {list.length > 0 && <p><button onClick={exportList}>匯出待補位清單</button></p>}
       </Card>
-      <Card title="上方備用區補貨：中央 → 上方（選用）">
-        <p className="muted">需要目標量設定，之後開放。要先搬幾罐可用「盤點・調撥」。</p>
-      </Card>
+      <UpperRestock scopes={scopes} usable={usable} today={today} post={post} toast={toast} reload={reload} />
     </>
   );
 }
@@ -362,7 +387,7 @@ function Init({ usable, shown, today, finder, post, toast, params, reload }) {
       </Card>
       <Card title="2. 清點這一批">
         <p>藥品：<b>{item ? `${nameOf(item)}（${kindOf(item)}）` : "尚未選擇"}</b>
-          {item && `　目前帳上：${ZONES.map((z) => `${ZN[z]} ${sum(item, z)}`).join("、")}`}</p>
+          {item && `　目前帳上：${brandGroups(item).map((g) => `${g.maker ? `${g.maker}：` : ""}${ZONES.map((z) => `${ZN[z]} ${sum(g, z)}`).join("、")}`).join("；")}`}</p>
         <div className="row">
           <label>廠牌品項 <select {...bind("productId")}>
             {products.map((p) => <option key={p.id} value={p.id}>{productText(p)}</option>)}
@@ -392,39 +417,26 @@ function Init({ usable, shown, today, finder, post, toast, params, reload }) {
   );
 }
 
-const ExpiryTag = ({ days }) =>
-  days < 0 ? <span className="tag red">已過期 {-days} 天</span>
-    : <span className={`tag ${days <= 30 ? "red" : "amber"}`}>剩 {days} 天</span>;
-
-function Expiry({ usable, today, post, toast }) {
-  const [reason, setReason] = useState(REASONS[0]);
-  const [pending, setPending] = useState("");
+function Expiry({ usable, today, post, toast, alertDays }) {
+  const [reason, reasonField] = useReason();
+  const dispose = useDispose(post, toast, reason);
   const rows = usable
     .flatMap((item) => item.batches.map((batch) => ({ item, batch, days: daysFrom(today, batch.expiry) })))
-    .filter((r) => r.days <= 90)
+    .filter((r) => r.days <= alertDays)
     .sort((a, b) => a.days - b.days);
-
-  const dispose = async (item, batch, zone) => {
-    const qty = batch[zone.toLowerCase()];
-    const id = `${batch.batchId}-${zone}-${qty}`;
-    if (pending !== id) {
-      setPending(id);
-      setTimeout(() => setPending((v) => (v === id ? "" : v)), 6000); // 過一陣子要重新確認
-      return toast(`再按一次，確認丟棄 ${nameOf(item)} ${ZN[zone]} ${batch[zone.toLowerCase()]} 罐`);
-    }
-    setPending("");
-    await post("/disposals", { batchId: batch.batchId, zone, qty, reason }, `${nameOf(item)} 已報廢`);
-  };
 
   return (
     <>
       <div className="card row">
-        <label>報廢原因 <select value={reason} onChange={(e) => setReason(e.target.value)}>
-          {REASONS.map((r) => <option key={r}>{r}</option>)}
-        </select></label>
+        {reasonField}
         <span className="muted">按報廢後需再按一次確認，立即扣庫存。</span>
       </div>
-      <Card title="90 天內到期與已過期">
+      <Card title={`${alertDays} 天內到期與已過期`}>
+        {rows.length > 0 && (
+          <p><button onClick={() => download("效期清單", ["藥名", "批號", "廠牌", "效期", "剩餘天數", ...Object.values(ZN)],
+            rows.map(({ item, batch, days }) => [nameOf(item), batch.lot, batch.manufacturer, batch.expiry, days,
+              ...ZONES.map((z) => batch[z.toLowerCase()])]))}>匯出效期清單</button></p>
+        )}
         <Table heads={["藥名", "批號", "廠牌", "效期", "狀態", "所在位置", ""]} rows={rows.map(({ item, batch, days }) => {
           const zones = ZONES.filter((z) => batch[z.toLowerCase()]);
           return (
@@ -446,55 +458,38 @@ function Expiry({ usable, today, post, toast }) {
 }
 
 function Adjust({ usable, today, post, toast }) {
-  const [form, bind] = useFields({ itemId: "", from: "C", to: "B" });
-  const stocked = usable.filter((i) => i.batches.length);
+  return (
+    <>
+      <Stocktake usable={usable} post={post} toast={toast} />
+      <Transfer usable={usable} today={today} post={post} toast={toast} />
+    </>
+  );
+}
+
+function Transfer({ usable, today, post, toast }) {
+  const [form, bind] = useFields({ key: "", from: "C", to: "B" });
+  const stocked = usable.filter((i) => i.batches.length).flatMap(brandGroups).filter((g) => g.batches.length);
+  const keyOf = (g) => `${g.id}-${g.productId ?? 0}`;
 
   const transfer = () => {
-    const item = stocked.find((i) => String(i.id) === form.itemId) ?? stocked[0];
-    if (!item) return toast("目前沒有庫存");
+    const group = stocked.find((g) => keyOf(g) === form.key) ?? stocked[0];
+    if (!group) return toast("目前沒有庫存");
     if (form.from === form.to) return toast("來源與目的相同");
-    const batch = fefo(item, form.from, today);
+    const batch = fefo(group, form.from, today);
     if (!batch) return toast("來源沒有可用的罐");
     post("/movements/transfer", { batchId: batch.batchId, from: form.from, to: form.to, qty: 1 }, "調撥完成");
   };
 
   return (
-    <>
-      <Card title="盤點"><p className="muted">盤點功能之後開放。</p></Card>
-      <Card title="調撥">
-        <div className="row">
-          <label>藥品 <select {...bind("itemId")}>
-            {stocked.map((i) => <option key={i.id} value={i.id}>{nameOf(i)}</option>)}
-          </select></label>
-          <label>從 <select {...bind("from")}>{["C", "B", "S"].map((z) => <option key={z} value={z}>{ZN[z]}</option>)}</select></label>
-          <label>到 <select {...bind("to")}>{["B", "C", "S"].map((z) => <option key={z} value={z}>{ZN[z]}</option>)}</select></label>
-          <button onClick={transfer}>調撥 1 罐</button>
-        </div>
-      </Card>
-    </>
-  );
-}
-
-function Log({ stock, reverse }) {
-  // 異動清單隨庫存一起重新載入
-  return (
-    <Card title="最近 200 筆異動">
-      <Table heads={["#", "發生時間", "類型", "藥名", "內容", "人員", ""]} rows={stock.movements.map((m) => (
-        <tr key={m.id}>
-          <td>{m.id}</td>
-          <td>{m.occurredAt}{m.backdated && <span className="tag amber">補登</span>}</td>
-          <td>{TYPES[m.type]}</td>
-          <td>{m.processing ? `${m.itemName}（${m.processing}）` : m.itemName}</td>
-          <td style={{ whiteSpace: "normal" }}>
-            {[ZN[m.from], ZN[m.to]].filter(Boolean).join(" → ")} {m.qty} 罐・批號 {m.lot}{m.reason && `・${m.reason}`}
-            {m.supplier && `・${m.supplier}`}{m.arrivalDate && `・到貨 ${m.arrivalDate}`}
-          </td>
-          <td>{m.actor}</td>
-          <td>{m.reversed || m.type === "REV"
-            ? <span className="tag gray">不可沖銷</span>
-            : <button onClick={() => reverse(m.id)}>沖銷</button>}</td>
-        </tr>
-      ))} />
+    <Card title="調撥">
+      <div className="row">
+        <label>藥品 <select {...bind("key")}>
+          {stocked.map((g) => <option key={keyOf(g)} value={keyOf(g)}>{groupName(g)}</option>)}
+        </select></label>
+        <label>從 <select {...bind("from")}>{["C", "B", "S"].map((z) => <option key={z} value={z}>{ZN[z]}</option>)}</select></label>
+        <label>到 <select {...bind("to")}>{["B", "C", "S"].map((z) => <option key={z} value={z}>{ZN[z]}</option>)}</select></label>
+        <button onClick={transfer}>調撥 1 罐</button>
+      </div>
     </Card>
   );
 }

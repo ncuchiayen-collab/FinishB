@@ -9,7 +9,7 @@ createdb tcm_drill
 trap 'dropdb tcm_drill' EXIT
 pg_restore --exit-on-error -d tcm_drill "$file"
 
-q="select schemaname||'.'||tablename from pg_tables where schemaname in ('core','inventory','catalog') order by 1"
+q="select schemaname||'.'||tablename from pg_tables where schemaname in ('core','inventory','catalog','replenish') order by 1"
 tables=$(psql -d tcm -Atc "$q")
 restored=$(psql -d tcm_drill -Atc "$q")
 [ -n "$tables" ] || { echo "RESTORE FAILED: no tables" >&2; exit 1; }

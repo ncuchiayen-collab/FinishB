@@ -52,6 +52,11 @@ class CoreController {
         return Map.of("id", users.create(actor.id(), body.username(), body.password(), body.displayName(), body.roles()));
     }
 
+    @GetMapping("/users")
+    List<UserService.Account> accounts() {
+        return users.accounts();
+    }
+
     @GetMapping("/params")
     List<Param> listParams() {
         return db.sql("SELECT key, value, description FROM core.sys_param ORDER BY key").query(Param.class).list();

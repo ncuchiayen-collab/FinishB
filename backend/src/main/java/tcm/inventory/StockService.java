@@ -21,6 +21,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import java.util.ArrayList;
+import java.util.TreeMap;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,7 +37,7 @@ import tcm.core.UserService.User;
  * 每個作業先鎖住該藥品，因此同一藥品的作業依序執行；結束前檢查使用中、原位各最多 1 罐。
  */
 @Service
-class StockService {
+public class StockService {
 
     static final ZoneId ZONE = ZoneId.of("Asia/Taipei");
     private static final int MAX_QTY = 999;
@@ -45,9 +47,15 @@ class StockService {
                    int qty, String shortReason, boolean confirmFarExpiry, LocalDateTime occurredAt) {}
     record Open(Long itemId, LocalDateTime occurredAt) {}
     record Refill(Long itemId, String from, LocalDateTime occurredAt) {}
+    record Empty(Long itemId, LocalDateTime occurredAt) {}
+    record Correction(String lotNo, LocalDate expiry, String reason) {}
     record Transfer(Long batchId, String from, String to, int qty, LocalDateTime occurredAt) {}
     record Dispose(Long batchId, String zone, Integer qty, String reason, LocalDateTime occurredAt) {}
-    record Result(long operationId, boolean replayed, Integer unopened, Long movementId) {}
+    public record Count(long batchId, int counted, boolean needsRecount) {}
+    /** 未過期罐數（依廠牌品項）。 */
+    public record Quantity(long productId, int s, int b, int c) {}
+    public record Receipt(long productId, int qty, Instant recordedAt) {}
+    public record Result(long operationId, boolean replayed, Integer unopened, Long movementId) {}
 
     record Batch(long batchId, long productId, String lot, LocalDate expiry, int a, int s, int b, int c) {
         int in(String zone) {
@@ -164,6 +172,43 @@ class StockService {
         return finish(op);
     }
 
+    /** 使用中那罐用完、但原位沒有待用罐可開時，單獨記用罄。 */
+    @Transactional
+    public Result empty(User actor, String key, Empty in) {
+        long itemId = require(in.itemId(), "請選擇藥品");
+        catalog.lockItemForStock(itemId);
+        Op op = begin("EMP", key, actor, in.occurredAt(), itemId, in);
+        if (op == null) return replay("EMP", key, actor, in);
+        List<Batch> used = batchesOf(itemId).stream().filter(x -> x.a() > 0).toList();
+        if (used.isEmpty()) throw error(CONFLICT, "E-STOCK-NEGATIVE：使用中沒有罐");
+        used.forEach(x -> move(op, "EMP", x.batchId(), "A", null, x.a(), null, null));
+        return finish(op);
+    }
+
+    /** 更正打錯的批號或效期（僅藥師）。帳本指向批次編號，數量不受影響。 */
+    @Transactional
+    public void correctBatch(User actor, long batchId, Correction in) {
+        BatchRef batch = batchRef(batchId);
+        catalog.lockItemForStock(batch.itemId());
+        requireBatchFields(batch.productId(), in.lotNo(), in.expiry());
+        String reason = text(in.reason(), 200);
+        if (reason == null) throw error(BAD_REQUEST, "E-REASON-REQUIRED：請填更正原因");
+        String lot = in.lotNo().strip();
+        String oldLot = db.sql("SELECT lot_no FROM inventory.batch WHERE id = ?").param(batchId)
+                .query(String.class).single();
+        if (oldLot.equals(lot) && batch.expiry().equals(in.expiry())) throw error(BAD_REQUEST, "內容沒有改變");
+        boolean duplicate = db.sql("""
+                        SELECT EXISTS(SELECT 1 FROM inventory.batch
+                        WHERE product_id = ? AND lot_no = ? AND expiry_date = ? AND id <> ?)""")
+                .params(batch.productId(), lot, in.expiry(), batchId).query(Boolean.class).single();
+        if (duplicate) throw error(CONFLICT, "已有相同批號與效期的批次，請改用沖銷後重新登錄");
+        db.sql("UPDATE inventory.batch SET lot_no = ?, expiry_date = ? WHERE id = ?")
+                .params(lot, in.expiry(), batchId).update();
+        audit.record(actor.id(), "CORRECT", "batch", String.valueOf(batchId),
+                Map.of("lot", oldLot, "expiry", batch.expiry().toString()),
+                Map.of("lot", lot, "expiry", in.expiry().toString()), reason);
+    }
+
     /** 補位：依效期由近到遠取一罐放回原位。from 空白時先找上方備用，再找中央儲藏。 */
     @Transactional
     public Result refill(User actor, String key, Refill in) {
@@ -212,7 +257,9 @@ class StockService {
             throw error(BAD_REQUEST, "E-ZONE-INVALID：儲位不正確");
         }
         String reason = text(in.reason(), 200);
-        if (reason == null) throw error(BAD_REQUEST, "E-REASON-REQUIRED：請填報廢原因");
+        if (reason == null || reason.equals("其他")) {
+            throw error(BAD_REQUEST, "E-REASON-REQUIRED：請填報廢原因");
+        }
         BatchRef batch = batchRef(in.batchId());
         catalog.lockItemForStock(batch.itemId());
         Op op = begin("DSP", key, actor, in.occurredAt(), batch.itemId(), in);
@@ -274,6 +321,157 @@ class StockService {
             move(op, "REV", line.batchId(), line.toZone(), line.fromZone(), line.qty(), "沖銷 #" + line.id(), line.id());
         }
         return finish(op);
+    }
+
+    // ---- 上方備用區補貨（spec-040 §3） ----
+
+    /** 由中央取 qty 罐到上方備用。batchId 空白依效期自動取；改選較晚到期的批次要填原因。 */
+    @Transactional
+    public Result restock(User actor, String key, long itemId, List<Long> products, int target, int qty,
+                          Long batchId, String rawReason) {
+        checkQty(qty);
+        catalog.lockItemForStock(itemId);
+        String reason = text(rawReason, 200);
+        Object content = Arrays.asList(itemId, products, qty, batchId, reason);
+        Op op = begin("RPL", key, actor, null, itemId, content);
+        if (op == null) return replay("RPL", key, actor, content);
+        LocalDate today = today();
+        List<Batch> batches = batchesOf(itemId).stream()
+                .filter(x -> products.contains(x.productId()) && !x.expiry().isBefore(today)).toList();
+        int spare = batches.stream().mapToInt(Batch::b).sum();
+        if (spare + qty > target) {
+            throw error(CONFLICT, "上方備用目前 " + spare + " 罐、目標 " + target + " 罐，數量已變動，請重新確認");
+        }
+        List<Batch> sources = batches.stream().filter(x -> x.c() > 0).toList();
+        if (batchId != null) {
+            Batch chosen = sources.stream().filter(x -> x.batchId() == batchId).findFirst()
+                    .orElseThrow(() -> error(CONFLICT, "這一批中央已沒有可用的罐，請重新選擇"));
+            if (chosen.expiry().isAfter(sources.get(0).expiry()) && reason == null) {
+                throw error(BAD_REQUEST, "E-REASON-REQUIRED：改拿較晚到期的批次，請填原因");
+            }
+            sources = List.of(chosen);
+        }
+        int left = qty;
+        for (Batch batch : sources) {
+            int take = Math.min(left, batch.c());
+            if (take > 0) {
+                move(op, "RPL", batch.batchId(), "C", "B", take, batchId == null ? null : reason, null);
+                left -= take;
+            }
+        }
+        if (left > 0) throw error(CONFLICT, "E-STOCK-NEGATIVE：中央儲藏不足");
+        return finish(op);
+    }
+
+    public List<Quantity> unexpiredQuantities() {
+        LocalDate today = today();
+        return allBatches().stream().filter(x -> !x.expiry().isBefore(today))
+                .map(x -> new Quantity(x.productId(), x.s(), x.b(), x.c())).toList();
+    }
+
+    /** 之後記帳且未被沖銷的到貨，供「已叫貨」扣抵。 */
+    public List<Receipt> receiptsAfter(Instant since) {
+        record Row(long productId, int qty, Timestamp recordedAt) {}
+        return db.sql("""
+                        SELECT t.product_id, m.qty, m.recorded_at FROM inventory.stock_movement m
+                        JOIN inventory.batch t ON t.id = m.batch_id
+                        WHERE m.move_type = 'RCV' AND m.recorded_at > ?
+                          AND NOT EXISTS (SELECT 1 FROM inventory.stock_movement r WHERE r.reversal_of = m.id)""")
+                .param(Timestamp.from(since)).query(Row.class).list().stream()
+                .map(r -> new Receipt(r.productId(), r.qty(), r.recordedAt().toInstant())).toList();
+    }
+
+    // ---- 盤點（spec-030 §8） ----
+
+    /** 輸入實盤數的當下記住帳面數；counted 空白代表取消這一列。 */
+    @Transactional
+    public void saveCount(User actor, long batchId, String zone, Integer counted) {
+        checkZone(zone);
+        BatchRef batch = batchRef(batchId);
+        catalog.lockItemForStock(batch.itemId());
+        long location = locationId(zone, section(batch.itemId()));
+        if (counted == null) {
+            db.sql("DELETE FROM inventory.stocktake_draft WHERE actor_id = ? AND batch_id = ? AND location_id = ?")
+                    .params(actor.id(), batchId, location).update();
+            return;
+        }
+        if (counted < 0 || counted > MAX_QTY) throw error(BAD_REQUEST, "罐數需為 0～" + MAX_QTY);
+        int book = db.sql("SELECT coalesce(sum(qty), 0)::int FROM inventory.stock_balance WHERE batch_id = ? AND location_id = ?")
+                .params(batchId, location).query(Integer.class).single();
+        db.sql("""
+                INSERT INTO inventory.stocktake_draft(actor_id, batch_id, location_id, counted_qty, book_qty)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT (actor_id, batch_id, location_id)
+                DO UPDATE SET counted_qty = excluded.counted_qty, book_qty = excluded.book_qty, input_at = now()""")
+                .params(actor.id(), batchId, location, counted, book).update();
+    }
+
+    /** 這個人在這一區尚未送出的盤點列（超過 24 小時的作廢）。 */
+    @Transactional
+    public List<Count> counts(User actor, String zone) {
+        checkZone(zone);
+        db.sql("DELETE FROM inventory.stocktake_draft WHERE actor_id = ? AND input_at < now() - interval '24 hours'")
+                .param(actor.id()).update();
+        return db.sql("""
+                        SELECT d.batch_id, d.counted_qty AS counted, """ + STALE + """
+                        AS needs_recount
+                        FROM inventory.stocktake_draft d JOIN inventory.location l ON l.id = d.location_id
+                        WHERE d.actor_id = ? AND l.zone = ? ORDER BY d.batch_id""")
+                .params(actor.id(), zone).query(Count.class).list();
+    }
+
+    /** 依輸入當下的差額過 ADJ（不覆寫餘額）；任一列有問題就整張不過帳。 */
+    @Transactional
+    public int postCounts(User actor, String key, String zone, String rawReason) {
+        checkZone(zone);
+        record Line(long batchId, long locationId, int counted, int book, boolean needsRecount) {}
+        List<Line> lines = db.sql("""
+                        SELECT d.batch_id, d.location_id, d.counted_qty AS counted, d.book_qty AS book,
+                               """ + STALE + """
+                        AS needs_recount
+                        FROM inventory.stocktake_draft d JOIN inventory.location l ON l.id = d.location_id
+                        WHERE d.actor_id = ? AND l.zone = ? ORDER BY d.batch_id FOR UPDATE OF d""")
+                .params(actor.id(), zone).query(Line.class).list();
+        if (lines.isEmpty()) throw error(CONFLICT, "沒有要送出的盤點資料");
+        if (lines.stream().anyMatch(Line::needsRecount)) {
+            throw error(CONFLICT, "有補登異動發生在清點之前，標示的列請重盤");
+        }
+        List<Line> differences = lines.stream().filter(x -> x.counted() != x.book()).toList();
+        String reason = text(rawReason, 200);
+        if (!differences.isEmpty() && reason == null) throw error(BAD_REQUEST, "E-REASON-REQUIRED：請選擇差異原因");
+
+        var byItem = new TreeMap<Long, List<Line>>(); // 依藥品編號固定取鎖順序
+        for (Line line : differences) {
+            byItem.computeIfAbsent(batchRef(line.batchId()).itemId(), x -> new ArrayList<>()).add(line);
+        }
+        byItem.keySet().forEach(catalog::lockItemForStock);
+        byItem.forEach((itemId, itemLines) -> {
+            Op op = begin("ADJ", key + ":" + itemId, actor, null, itemId, zone);
+            if (op == null) return;
+            for (Line line : itemLines) {
+                int delta = line.counted() - line.book();
+                if (delta > 0) requireActive(batchRef(line.batchId()).productId());
+                move(op, "ADJ", line.batchId(), delta < 0 ? zone : null, delta > 0 ? zone : null,
+                        Math.abs(delta), reason, null);
+            }
+            finish(op);
+        });
+        db.sql("""
+                DELETE FROM inventory.stocktake_draft d USING inventory.location l
+                WHERE l.id = d.location_id AND d.actor_id = ? AND l.zone = ?""").params(actor.id(), zone).update();
+        return differences.size();
+    }
+
+    /** 清點之後才補登、但發生在清點之前的異動，會讓帳面數漏算。 */
+    private static final String STALE = """
+            EXISTS(SELECT 1 FROM inventory.stock_movement m WHERE m.batch_id = d.batch_id
+                   AND d.location_id IN (m.from_location_id, m.to_location_id)
+                   AND m.recorded_at > d.input_at AND m.occurred_at < d.input_at)""";
+
+    private static void checkZone(String zone) {
+        if (zone == null || !List.of("A", "S", "B", "C").contains(zone)) {
+            throw error(BAD_REQUEST, "E-ZONE-INVALID：儲位不正確");
+        }
     }
 
     // ---- 內部 ----

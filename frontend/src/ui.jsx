@@ -16,3 +16,7 @@ export const Table = ({ heads, rows }) =>
   ) : (
     <p className="muted">目前沒有資料。</p>
   );
+
+export const ExpiryTag = ({ days }) =>
+  days < 0 ? <span className="tag red">已過期 {-days} 天</span>
+    : <span className={`tag ${days <= 30 ? "red" : "amber"}`}>剩 {days} 天</span>;

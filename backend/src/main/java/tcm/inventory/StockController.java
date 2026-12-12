@@ -21,7 +21,8 @@ class StockController {
 
     record BatchView(long batchId, long productId, String manufacturer, String tradeName, String lot,
                      LocalDate expiry, int a, int s, int b, int c) {}
-    record ProductView(long id, String manufacturer, String tradeName, String pack, boolean confirmed) {}
+    record ProductView(long id, String manufacturer, String tradeName, String pack, boolean confirmed,
+                       boolean substitutable) {}
     record ItemView(long id, String name, String processing, String type, String zhuyin, boolean active,
                     List<ProductView> products, List<BatchView> batches) {}
     record Stock(LocalDate today, List<ItemView> items) {}
@@ -57,7 +58,7 @@ class StockController {
                 products.getOrDefault(i.id(), List.of()).stream().filter(CatalogService.Product::active)
                         .map(p -> new ProductView(p.id(), p.manufacturer(), p.tradeName(),
                                 p.packSize().stripTrailingZeros().toPlainString() + " " + p.packUnit(),
-                                p.mappingStatus().equals("CONFIRMED"))).toList(),
+                                p.mappingStatus().equals("CONFIRMED"), p.substitutable())).toList(),
                 batches.getOrDefault(i.id(), List.of()).stream().map(b -> {
                     var p = byProduct.get(b.productId());
                     return new BatchView(b.batchId(), b.productId(), p.manufacturer(), p.tradeName(), b.lot(),
@@ -65,9 +66,28 @@ class StockController {
                 }).toList())).toList());
     }
 
-    /** 最近 200 筆異動。 */
+    record Counted(Long batchId, String zone, Integer counted) {}
+    record PostCounts(String zone, String reason) {}
+
+    @GetMapping("/stocktakes")
+    List<StockService.Count> counts(@AuthenticationPrincipal User actor, @RequestParam String zone) {
+        return stock.counts(actor, zone);
+    }
+
+    @PutMapping("/stocktakes")
+    void saveCount(@AuthenticationPrincipal User actor, @RequestBody Counted body) {
+        stock.saveCount(actor, body.batchId(), body.zone(), body.counted());
+    }
+
+    @PostMapping("/stocktakes/post")
+    Map<String, Integer> postCounts(@AuthenticationPrincipal User actor, @RequestHeader("Idempotency-Key") String key,
+                                    @RequestBody PostCounts body) {
+        return Map.of("adjusted", stock.postCounts(actor, key, body.zone(), body.reason()));
+    }
+
+    /** 最近的異動；匯出時可要求更多筆。 */
     @GetMapping("/movements")
-    List<Movement> movements() {
+    List<Movement> movements(@RequestParam(defaultValue = "200") int limit) {
         record Row(long id, String type, long productId, String lot, LocalDate expiry, int qty, String fromZone,
                    String toZone, String reason, long actorId, Timestamp occurredAt, boolean backdated,
                    boolean reversed, String supplier, LocalDate arrivalDate) {}
@@ -84,8 +104,8 @@ class StockController {
                         LEFT JOIN inventory.location f ON f.id = m.from_location_id
                         LEFT JOIN inventory.location d ON d.id = m.to_location_id
                         LEFT JOIN inventory.operation o ON m.ref_type = 'op' AND o.id = m.ref_id
-                        ORDER BY m.id DESC LIMIT 200""")
-                .query(Row.class).list().stream().map(r -> {
+                        ORDER BY m.id DESC LIMIT ?""")
+                .param(Math.max(1, Math.min(limit, 100_000))).query(Row.class).list().stream().map(r -> {
                     var p = products.get(r.productId());
                     return new Movement(r.id(), r.type(), p.itemName(), p.processing(), p.manufacturer(), r.lot(),
                             r.expiry(), r.qty(), r.fromZone(), r.toZone(), r.reason(), names.get(r.actorId()),
@@ -113,6 +133,19 @@ class StockController {
     StockService.Result open(@AuthenticationPrincipal User actor, @RequestHeader("Idempotency-Key") String key,
                              @RequestBody StockService.Open body) {
         return stock.open(actor, key, body);
+    }
+
+    @PostMapping("/movements/empty")
+    @ResponseStatus(HttpStatus.CREATED)
+    StockService.Result empty(@AuthenticationPrincipal User actor, @RequestHeader("Idempotency-Key") String key,
+                              @RequestBody StockService.Empty body) {
+        return stock.empty(actor, key, body);
+    }
+
+    @PostMapping("/batches/{id}/correct")
+    void correct(@AuthenticationPrincipal User actor, @PathVariable long id,
+                 @RequestBody StockService.Correction body) {
+        stock.correctBatch(actor, id, body);
     }
 
     @PostMapping("/movements/refill")

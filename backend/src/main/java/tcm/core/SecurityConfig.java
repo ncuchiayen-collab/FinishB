@@ -43,7 +43,17 @@ class SecurityConfig {
                         // 僅 tcm.dev-login=true 時有對應的端點，預設不存在
                         .requestMatchers("/api/v1/auth/dev-login", "/api/v1/auth/dev-users").permitAll()
                         .requestMatchers("/api/v1/auth/me").authenticated()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/users").authenticated()
                         .requestMatchers("/api/v1/users/**").hasRole("ADMIN")
+                        // 備藥與叫貨（spec-040）
+                        .requestMatchers(HttpMethod.GET, "/api/v1/reorder-suggestions").authenticated()
+                        .requestMatchers(HttpMethod.PUT, "/api/v1/par-policies").hasAnyRole("MANAGER", "ASSISTANT")
+                        .requestMatchers("/api/v1/reorder-marks", "/api/v1/reorder-marks/**")
+                            .hasAnyRole("DISPENSER", "PHARMACIST", "MANAGER", "ASSISTANT")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/batches/*/correct").hasRole("PHARMACIST")
+                        .requestMatchers("/api/v1/restock", "/api/v1/restock-claims", "/api/v1/restock-claims/**",
+                                "/api/v1/stocktakes", "/api/v1/stocktakes/**")
+                            .hasAnyRole("DISPENSER", "PHARMACIST")
                         .requestMatchers(HttpMethod.GET, "/api/v1/params").authenticated()
                         .requestMatchers(HttpMethod.PUT, "/api/v1/params/*").hasRole("MANAGER")
                         .requestMatchers(HttpMethod.GET, "/api/v1/stock", "/api/v1/movements").authenticated()

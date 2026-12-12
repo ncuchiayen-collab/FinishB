@@ -28,3 +28,23 @@ export function keyFor(signature) {
 export function settle(signature, error) {
   if (!error || (error.status && error.status < 500)) unsure.delete(signature);
 }
+
+/**
+ * 廠牌尚未全部經藥師確認可替代時，罐數依廠牌品項分開顯示（IR-5，2026-12-12 使用者裁示）。
+ * 回傳的每一組都可當作一個「藥品」傳給 sum／total／fefo。
+ */
+export function brandGroups(item) {
+  const ids = [...new Set([...item.products.map((p) => p.id), ...item.batches.map((b) => b.productId)])];
+  const find = (id) => item.products.find((p) => p.id === id);
+  const pooled = ids.length <= 1 || ids.every((id) => find(id)?.confirmed && find(id)?.substitutable);
+  if (pooled) return [{ ...item, maker: null }];
+  const groups = ids.map((id) => {
+    const batches = item.batches.filter((b) => b.productId === id);
+    const source = find(id) ?? batches[0];
+    return { ...item, productId: id, batches, maker: source.manufacturer, trade: source.tradeName };
+  });
+  return groups.map((g) => (groups.filter((x) => x.maker === g.maker).length > 1
+    ? { ...g, maker: `${g.maker} ${g.trade}` } : g));
+}
+
+export const groupName = (g) => `${nameOf(g)}${g.maker ? `・${g.maker}` : ""}`;
