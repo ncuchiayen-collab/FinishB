@@ -7,62 +7,27 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.http.*;
-import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.containers.PostgreSQLContainer;
-import tcm.core.UserService;
 
-/** E0：S0.2 角色授權、S0.3 帳本防護（T-IR1、T-IR2-3、T-IR6 之資料庫層）。使用真實 PostgreSQL。 */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-class FoundationTest {
+/** E0：S0.2 角色授權、S0.3 帳本防護（T-IR1、T-IR2-3、T-IR6 之資料庫層）。 */
+class FoundationTest extends AbstractIT {
 
-    static final PostgreSQLContainer<?> PG = new PostgreSQLContainer<>("postgres:16-alpine")
-            .withInitScript("test-init.sql");
-    static final String PASSWORD = "test-only-password";
-
-    static {
-        PG.start();
-        Runtime.getRuntime().addShutdownHook(new Thread(PG::stop));
+    private long anyBatch() {
+        long maker = db.sql("INSERT INTO catalog.manufacturer(name) VALUES (md5(random()::text)) RETURNING id")
+                .query(Long.class).single();
+        long item = db.sql("""
+                INSERT INTO catalog.item(std_name, zhuyin_key, item_type)
+                VALUES (md5(random()::text), 'ㄍ', 'EXTRACT_SINGLE') RETURNING id""").query(Long.class).single();
+        long product = db.sql("""
+                INSERT INTO catalog.product(item_id, manufacturer_id, trade_name, pack_size, pack_unit)
+                VALUES (?, ?, 'x', 1, 'g') RETURNING id""").params(item, maker).query(Long.class).single();
+        return fixtureBatch(product);
     }
 
-    @DynamicPropertySource
-    static void props(DynamicPropertyRegistry r) {
-        r.add("DB_URL", PG::getJdbcUrl);
-        r.add("DB_APP_PASSWORD", () -> "test-app-password");
-        r.add("DB_OWNER_USER", PG::getUsername);
-        r.add("DB_OWNER_PASSWORD", PG::getPassword);
-        r.add("JWT_SECRET", () -> "test-secret-test-secret-test-secret");
-        r.add("ADMIN_INITIAL_PASSWORD", () -> PASSWORD);
-    }
-
-    @Autowired TestRestTemplate http;
-    @Autowired JdbcClient db;           // 執行期帳號 tcm_app
-    @Autowired UserService users;
-
-    private String tokenOf(String role) {
-        String name = role.toLowerCase() + "-u";
-        if (role.equals("ADMIN")) {
-            name = "admin";
-        } else if (db.sql("SELECT count(*) FROM core.app_user WHERE username = ?").param(name)
-                .query(Long.class).single() == 0) {
-            users.create(null, name, PASSWORD, role, Set.of(role));
-        }
-        ResponseEntity<Map> res = http.postForEntity("/api/v1/auth/login",
-                Map.of("username", name, "password", PASSWORD), Map.class);
-        assertThat(res.getStatusCode().value()).isEqualTo(200);
-        return (String) res.getBody().get("token");
-    }
-
-    private int call(HttpMethod method, String path, String token, Object body) {
-        HttpHeaders headers = new HttpHeaders();
-        headers.setContentType(MediaType.APPLICATION_JSON);
-        if (token != null) headers.setBearerAuth(token);
-        return http.exchange(path, method, new HttpEntity<>(body, headers), String.class).getStatusCode().value();
+    @Test
+    void devLoginDoesNotExistUnlessEnabled() {
+        assertThat(call(HttpMethod.POST, "/api/v1/auth/dev-login", null, Map.of("username", "demo-pharmacist")))
+                .isIn(401, 404);
     }
 
     @Test
@@ -127,7 +92,7 @@ class FoundationTest {
         tokenOf("DISPENSER");
         db.sql("""
                 INSERT INTO inventory.stock_movement(move_type, batch_id, to_location_id, qty, actor_id, occurred_at)
-                SELECT 'RCV', 1, 1, 6, id, now() FROM core.app_user WHERE username = 'admin'""").update();
+                SELECT 'RCV', ?, 1, 6, id, now() FROM core.app_user WHERE username = 'admin'""").param(anyBatch()).update();
 
         for (String sql : List.of("UPDATE inventory.stock_movement SET qty = 1",
                 "DELETE FROM inventory.stock_movement", "TRUNCATE inventory.stock_movement",
@@ -151,8 +116,9 @@ class FoundationTest {
 
     @Test
     void databaseRejectsNegativeStockAndMissingReason() {
-        db.sql("INSERT INTO inventory.stock_balance(batch_id, location_id, qty) VALUES (8, 8, 1)").update();
-        assertThatThrownBy(() -> db.sql("UPDATE inventory.stock_balance SET qty = -1 WHERE batch_id = 8").update())
+        long batch = anyBatch();
+        db.sql("INSERT INTO inventory.stock_balance(batch_id, location_id, qty) VALUES (?, 8, 1)").param(batch).update();
+        assertThatThrownBy(() -> db.sql("UPDATE inventory.stock_balance SET qty = -1 WHERE batch_id = ?").param(batch).update())
                 .rootCause().hasMessageContaining("check constraint");
         assertThatThrownBy(() -> db.sql("INSERT INTO inventory.stock_balance(batch_id, location_id, qty) VALUES (9, 9, -1)").update())
                 .rootCause().hasMessageContaining("check constraint");

@@ -6,6 +6,7 @@ import java.util.Set;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -14,6 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 @Service
+@Order(1)
 public class UserService implements ApplicationRunner {
 
     public static final Set<String> ROLES = Set.of("DISPENSER", "PHARMACIST", "MANAGER", "ADMIN", "ASSISTANT");
@@ -36,12 +38,12 @@ public class UserService implements ApplicationRunner {
         this.dummyHash = encoder.encode("no-such-user");
     }
 
-    /** 第一次啟動且沒有任何帳號時，建立系統管理員。 */
+    /** 沒有任何系統管理員帳號時建立一個。 */
     @Override
     @Transactional
     public void run(ApplicationArguments args) {
-        long count = db.sql("SELECT count(*) FROM core.app_user").query(Long.class).single();
-        if (count == 0 && !initialAdminPassword.isBlank()) {
+        long admins = db.sql("SELECT count(*) FROM core.user_role WHERE role = 'ADMIN'").query(Long.class).single();
+        if (admins == 0 && !initialAdminPassword.isBlank()) {
             create(null, "admin", initialAdminPassword, "系統管理員", Set.of("ADMIN"));
         }
     }

@@ -30,7 +30,7 @@ services:
       FLYWAY_URL: jdbc:postgresql://db:5432/tcm
       FLYWAY_USER: tcm_owner
       FLYWAY_PASSWORD: ${DB_OWNER_PASSWORD}
-      FLYWAY_SCHEMAS: core,inventory
+      FLYWAY_SCHEMAS: core,inventory,catalog
       FLYWAY_DEFAULT_SCHEMA: core
     volumes:
       - ./backend/src/main/resources/db/migration:/flyway/sql:ro
@@ -56,6 +56,15 @@ services:
       interval: 5s
       timeout: 3s
       retries: 30
+
+  web:
+    build: ./frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8180:80"       # 僅本機；開放區網前須先啟用 HTTPS 與登入畫面
 
   backup:
     image: postgres:16-alpine

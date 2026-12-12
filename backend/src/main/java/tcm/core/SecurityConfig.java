@@ -40,6 +40,8 @@ class SecurityConfig {
                 .authorizeHttpRequests(a -> a
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers("/actuator/health", "/api/v1/auth/login").permitAll()
+                        // 僅 tcm.dev-login=true 時有對應的端點，預設不存在
+                        .requestMatchers("/api/v1/auth/dev-login", "/api/v1/auth/dev-users").permitAll()
                         .requestMatchers("/api/v1/auth/me").authenticated()
                         .requestMatchers("/api/v1/users/**").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/v1/params").authenticated()
@@ -51,6 +53,14 @@ class SecurityConfig {
                             .hasAnyRole("DISPENSER", "PHARMACIST", "ASSISTANT")
                         .requestMatchers(HttpMethod.POST, "/api/v1/movements/**")
                             .hasAnyRole("DISPENSER", "PHARMACIST")
+                        // 主資料（spec-020）：查詢開放登入者；確認、撤回、停用啟用僅藥師
+                        .requestMatchers(HttpMethod.GET, "/api/v1/items", "/api/v1/items/zhuyin",
+                                "/api/v1/manufacturers", "/api/v1/products", "/api/v1/locations").authenticated()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/products/confirm", "/api/v1/products/*/revoke",
+                                "/api/v1/*/*/deactivate", "/api/v1/*/*/activate").hasRole("PHARMACIST")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/items", "/api/v1/manufacturers",
+                                "/api/v1/products", "/api/v1/imports").hasAnyRole("DISPENSER", "PHARMACIST")
+                        .requestMatchers(HttpMethod.PUT, "/api/v1/items/*").hasAnyRole("DISPENSER", "PHARMACIST")
                         .anyRequest().denyAll())
                 .addFilterBefore(bearerFilter(tokens, users), UsernamePasswordAuthenticationFilter.class)
                 .build();

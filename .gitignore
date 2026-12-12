@@ -6,6 +6,7 @@
 # 建置產物
 target/
 node_modules/
+dist/
 *.log
 # 備份檔含資料庫內容
 backups/

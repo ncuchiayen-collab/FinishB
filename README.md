@@ -6,8 +6,11 @@
 
 1. 將 `.env.example` 複製為 `.env`，填入隨機密碼。
 2. 在 `backend/` 執行 `mvn clean package`（含測試，需 Docker 執行中）。
-3. 在專案根目錄執行 `docker compose up -d --build`。
-4. 健康檢查：`http://localhost:18180/actuator/health`
+3. 在 `frontend/` 執行 `npm install`、`npm run build`。
+4. 在專案根目錄執行 `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build`。
+5. 開啟 `http://localhost:8180`。健康檢查：`http://localhost:18180/actuator/health`
+
+`docker-compose.dev.yml` 開啟開發用免登入（可切換虛構示範帳號）。**診所部署不可帶這個檔案**，且部署前須先做登入畫面。開發資料庫若要沿用到正式環境，須先停用 `demo-` 開頭的帳號。
 
 管理員帳號為 `admin`，密碼是 `.env` 的 `ADMIN_INITIAL_PASSWORD`。
 

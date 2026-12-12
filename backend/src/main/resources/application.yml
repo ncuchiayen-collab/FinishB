@@ -1,4 +1,8 @@
 spring:
+  servlet:
+    multipart:
+      max-file-size: 2MB
+      max-request-size: 3MB
   datasource:
     url: ${DB_URL}
     username: tcm_app            # 執行期帳號：無權修改帳本
@@ -7,7 +11,7 @@ spring:
     user: ${DB_OWNER_USER:tcm_owner}
     password: ${DB_OWNER_PASSWORD:}
     url: ${DB_URL}
-    schemas: core,inventory
+    schemas: core,inventory,catalog
     default-schema: core
 tcm:
   jwt-secret: ${JWT_SECRET}      # 至少 32 字元，無預設值
