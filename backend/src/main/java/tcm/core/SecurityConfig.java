@@ -46,9 +46,11 @@ class SecurityConfig {
                         .requestMatchers("/api/v1/users/**").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/v1/params").authenticated()
                         .requestMatchers(HttpMethod.PUT, "/api/v1/params/*").hasRole("MANAGER")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/stock", "/api/v1/movements").authenticated()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/disposals").hasAnyRole("DISPENSER", "PHARMACIST")
                         .requestMatchers(HttpMethod.POST, "/api/v1/movements/receive")
                             .hasAnyRole("DISPENSER", "PHARMACIST", "ASSISTANT")
-                        // 沖銷的「自己當日／他人」細則於 E2 服務層判斷
+                        // 沖銷的「自己當日／他人」細則由 StockService 判斷
                         .requestMatchers(HttpMethod.POST, "/api/v1/movements/*/reverse")
                             .hasAnyRole("DISPENSER", "PHARMACIST", "ASSISTANT")
                         .requestMatchers(HttpMethod.POST, "/api/v1/movements/**")

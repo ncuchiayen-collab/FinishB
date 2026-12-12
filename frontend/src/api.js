@@ -2,8 +2,9 @@
 let token = null;
 let username = null;
 
-async function request(path, { method = "GET", body, form } = {}) {
+async function request(path, { method = "GET", body, form, key } = {}) {
   const headers = {};
+  if (key) headers["Idempotency-Key"] = key;
   if (token) headers.Authorization = `Bearer ${token}`;
   if (body !== undefined) headers["Content-Type"] = "application/json";
   return fetch(`/api/v1${path}`, { method, headers, body: form ?? (body === undefined ? undefined : JSON.stringify(body)) });
@@ -33,9 +34,11 @@ export async function api(path, options) {
     // 非 JSON 回應（例如上傳檔案過大時的錯誤頁）
   }
   if (!res.ok) {
-    if (res.status === 403) throw new Error("目前的使用者沒有這項權限");
-    if (res.status === 413) throw new Error("檔案太大（上限 2 MB）");
-    throw new Error(data?.message || `操作失敗（${res.status}）`);
+    const message = res.status === 403 ? "目前的使用者沒有這項權限"
+      : res.status === 413 ? "檔案太大（上限 2 MB）"
+      : data?.message || `操作失敗（${res.status}）`;
+    // status 讓呼叫端分辨「伺服器明確拒絕」與「不知道有沒有成功」
+    throw Object.assign(new Error(message), { status: res.status });
   }
   return data;
 }

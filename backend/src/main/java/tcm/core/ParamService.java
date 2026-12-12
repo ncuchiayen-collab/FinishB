@@ -25,6 +25,12 @@ public class ParamService {
         this.audit = audit;
     }
 
+    /** 讀取並鎖住參數到交易結束，避免讀完之後立刻被改掉。 */
+    public String lockedValue(String key) {
+        return db.sql("SELECT value FROM core.sys_param WHERE key = ? FOR SHARE")
+                .param(key).query(String.class).single();
+    }
+
     @Transactional
     public void update(long actorId, String key, String value) {
         Pattern format = FORMATS.get(key);

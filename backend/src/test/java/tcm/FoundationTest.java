@@ -39,12 +39,12 @@ class FoundationTest extends AbstractIT {
                 Map.of("username", "admin", "password", "wrong-password"))).isEqualTo(401);
     }
 
-    /** 過帳 API 於 E2 才實作：有權限者得到 404，無權限者在授權層即 403。 */
+    /** 有權限者通過授權後因缺 Idempotency-Key 得 400，無權限者在授權層即 403。 */
     @Test
     void postingPermissionsFollowTheMatrix() {
         record Case(String role, int open, int receive) {}
-        for (Case c : List.of(new Case("DISPENSER", 404, 404), new Case("PHARMACIST", 404, 404),
-                new Case("ASSISTANT", 403, 404), new Case("MANAGER", 403, 403), new Case("ADMIN", 403, 403))) {
+        for (Case c : List.of(new Case("DISPENSER", 400, 400), new Case("PHARMACIST", 400, 400),
+                new Case("ASSISTANT", 403, 400), new Case("MANAGER", 403, 403), new Case("ADMIN", 403, 403))) {
             String token = tokenOf(c.role());
             assertThat(call(HttpMethod.POST, "/api/v1/movements/open", token, Map.of())).as(c.role() + " open").isEqualTo(c.open());
             assertThat(call(HttpMethod.POST, "/api/v1/movements/receive", token, Map.of())).as(c.role() + " receive").isEqualTo(c.receive());

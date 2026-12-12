@@ -267,6 +267,18 @@ public class CatalogService {
                 Map.of("mappingStatus", "PENDING", "substitutable", false), reason);
     }
 
+    // ---- 供庫存模組使用（須在呼叫端的交易內）----
+
+    /** 鎖住藥品列，讓同一藥品的庫存作業依序進行。取鎖順序固定為 藥品 → 品項。 */
+    public void lockItemForStock(long itemId) {
+        lockItem(itemId, "FOR NO KEY UPDATE");
+    }
+
+    /** 鎖住品項與藥品為啟用狀態直到交易結束，回傳是否都啟用。 */
+    public boolean lockProductForStock(long productId) {
+        return lockActive("catalog.product", productId, "FOR SHARE", "找不到品項");
+    }
+
     // ---- 共用 ----
 
     private record Mapping(String mappingStatus, boolean substitutable, boolean active) {}

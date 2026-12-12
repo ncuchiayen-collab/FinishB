@@ -1,8 +1,10 @@
 package tcm.core;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
@@ -64,6 +66,12 @@ public class UserService implements ApplicationRunner {
                 .map(r -> new User(id, r.username(), r.displayName(),
                         db.sql("SELECT role FROM core.user_role WHERE user_id = ? ORDER BY role")
                                 .param(id).query(String.class).list()));
+    }
+
+    public Map<Long, String> displayNames() {
+        record Row(long id, String name) {}
+        return db.sql("SELECT id, display_name AS name FROM core.app_user").query(Row.class).list()
+                .stream().collect(Collectors.toMap(Row::id, Row::name));
     }
 
     @Transactional
