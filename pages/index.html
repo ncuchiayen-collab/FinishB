@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>藥匣 Mockup</title>
+<style>
+:root{--ink:#202b3c;--muted:#687387;--line:#e6e9f1;--canvas:#f7f8fc;--purple:#5b50d6;--purple-soft:#f0efff;--teal:#177a68;--teal-soft:#e9f7f4;--amber:#96600f;--amber-soft:#fff3dc;--red:#b83a44;--red-soft:#ffecee}
+*{box-sizing:border-box}body{margin:0;background:var(--canvas);color:var(--ink);font:15px/1.55 "Noto Sans TC","Microsoft JhengHei",sans-serif}
+button,input,select{font:inherit;color:inherit}button{min-height:44px;padding:0 16px;border:1px solid var(--line);border-radius:10px;background:#fff;cursor:pointer;font-weight:600}
+button.pri{background:var(--purple);border-color:var(--purple);color:#fff}button:disabled{opacity:.4;cursor:default}
+input,select{min-height:44px;padding:0 10px;border:1px solid var(--line);border-radius:10px;background:#fff}
+.app{display:grid;grid-template-columns:200px minmax(0,1fr);min-height:100vh}
+nav{background:#fff;border-right:1px solid var(--line);padding:16px 10px;display:flex;flex-direction:column;gap:4px}
+nav b{font-size:20px;padding:0 10px 12px}nav button{border:0;text-align:left;display:flex;justify-content:space-between;align-items:center}
+nav button.on{background:var(--purple-soft);color:var(--purple)}
+main{padding:18px 24px 90px;min-width:0}
+header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:14px}h1{font-size:22px;margin:0}
+.tools{display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:14px}
+.draft{background:var(--amber-soft);color:var(--amber);padding:8px 14px;border-radius:10px;margin-bottom:14px;font-size:14px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+.card h2{font-size:16px;margin:0 0 10px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:14px}
+.stat{min-height:96px;text-align:left;padding:14px;border-radius:14px}.stat strong{display:block;font-size:30px}
+.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}th{font-size:14px;color:var(--muted);text-align:left}th,td{padding:8px 10px;border-bottom:1px solid var(--line)}
+.tag{display:inline-block;padding:2px 10px;border-radius:20px;font-size:14px;font-weight:600}
+.red{background:var(--red-soft);color:var(--red)}.amber{background:var(--amber-soft);color:var(--amber)}.teal{background:var(--teal-soft);color:var(--teal)}.gray{background:#eef0f5;color:var(--muted)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.muted{color:var(--muted);font-size:14px}
+.keys button{width:44px;padding:0}.keys button.none{color:#8b93a6;font-weight:400}.keys button.on,.seg button.on{background:var(--purple-soft);color:var(--purple);border-color:var(--purple)}
+.herbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
+.herb{background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px}
+.herb h3{margin:0;font-size:19px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.num{font-size:40px;font-weight:800;line-height:1.1}
+.zones{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:8px 0 12px;text-align:center;font-size:14px}
+.zones div{background:var(--canvas);border-radius:8px;padding:4px}.zones b{display:block;font-size:18px}
+.herb button.pri{width:100%;min-height:54px;font-size:17px}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:#fff;border-radius:12px;padding:10px 16px;display:flex;gap:14px;align-items:center;z-index:5;max-width:92vw}
+.toast[hidden]{display:none}
+.toast button{min-height:36px;color:var(--ink)}
+.spec{display:none;font-size:12px;background:#fff6a8;border:1px dashed #a88f00;border-radius:4px;padding:0 5px;margin-left:8px;font-weight:600;color:#5c4d00}
+body.show-spec .spec{display:inline-block}
+@media(max-width:760px){.app{display:block}nav{flex-direction:row;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line);padding:8px;white-space:nowrap}nav b{display:none}main{padding:14px 12px 90px}}
+</style>
+</head>
+<body>
+<div class="app">
+<nav id="nav"></nav>
+<main>
+<div class="draft">畫面設計稿（2026-12-12 使用者簽可；主資料頁 2026-12-12 簽可；期初建帳、到貨入庫欄位、補登 2026-12-12 簽可；藥師意見待補）。藥品、廠牌、數量皆為虛構示範資料；重新整理頁面即回到初始狀態。</div>
+<header><h1 id="title"></h1>
+<div class="tools"><label>目前使用者 <select id="user"></select></label><label><input type="checkbox" id="specToggle" style="min-height:auto"> 顯示規格條號</label></div></header>
+<div id="view"></div>
+</main>
+</div>
+<div id="toast" class="toast" role="status" hidden></div>
+<script>
+const TODAY=new Date(2026,11,12);
+const ZY="ㄅㄆㄇㄈㄉㄊㄋㄌㄍㄎㄏㄐㄑㄒㄓㄔㄕㄖㄗㄘㄙㄧㄨㄩㄚㄛㄜㄝㄞㄟㄠㄡㄢㄣㄤㄥㄦ";
+const ZN={A:"使用中",S:"原位待用",B:"上方備用",C:"中央儲藏"};
+const USERS=[{n:"陳調劑",r:"調劑人員"},{n:"林藥師",r:"藥師"},{n:"王管理者",r:"管理者"},{n:"李助理",r:"診所助理"}];
+const lot=(no,maker,exp,A,S,B,C)=>({no,maker,exp,A,S,B,C});
+const item=(id,name,type,zy,rop,upto,target,ok,lots)=>({id,name,type,zy,rop,upto,target,ok,lots,ordered:0});
+const items=[
+ item(1,"半夏","單方","ㄅㄢㄒㄧㄚ",3,10,3,true,[lot("BX2601","示範藥廠甲","2028-05-31",1,1,2,3)]),
+ item(2,"當歸","單方","ㄉㄤㄍㄨㄟ",4,12,4,true,[lot("DG2602","示範藥廠乙","2027-01-06",1,1,1,0),lot("DG2609","示範藥廠甲","2029-07-07",0,0,1,4)]),
+ item(3,"桔梗","單方","ㄐㄧㄝㄍㄥ",3,8,0,true,[lot("JG2604","示範藥廠丙","2028-10-30",1,1,1,0)]),
+ item(4,"紅花","單方","ㄏㄨㄥㄏㄨㄚ",2,6,0,false,[lot("HH2511","示範藥廠甲","2026-12-05",1,1,0,0),lot("HH2608","示範藥廠甲","2028-03-31",0,0,2,0)]),
+ item(5,"黃耆","單方","ㄏㄨㄤㄑㄧ",4,10,4,true,[lot("HQ2606","示範藥廠乙","2027-02-20",1,0,3,5)]),
+ item(6,"炙甘草湯","複方","ㄓㄍㄢㄘㄠㄊㄤ",3,10,3,true,[lot("ZG2603","示範藥廠甲","2028-08-15",1,1,2,4)]),
+ item(7,"麻子仁丸","複方","ㄇㄚㄗㄖㄣㄨㄢ",2,6,0,true,[lot("MZ2605","示範藥廠丙","2027-12-31",1,1,0,1)]),
+ item(8,"銀翹散","複方","ㄧㄣㄑㄧㄠㄙㄢ",3,8,2,true,[lot("YQ2607","示範藥廠乙","2027-03-01",1,1,1,2)]),
+ item(9,"五苓散","複方","ㄨㄌㄧㄥㄙㄢ",2,6,0,false,[lot("WL2601","示範藥廠丙","2028-01-20",1,0,0,0)])
+];
+const mfrs=["示範藥廠甲","示範藥廠乙","示範藥廠丙"];
+const products=[];items.push(item(10,"甘草","單方","ㄍㄢㄘㄠ",0,0,0,true,[]));
+items.forEach(i=>{i.active=true;i.proc="";[...new Set(i.lots.map(l=>l.maker))].forEach(mk=>products.push({id:products.length+1,item:i.id,maker:mk,trade:i.name+"濃縮散",pack:"200 g",ok:i.ok,active:true}))});
+products.push({id:products.length+1,item:10,maker:"示範藥廠甲",trade:"甘草濃縮散",pack:"200 g",ok:true,active:true});
+const ZYMAP={甘:"ㄍㄢ",草:"ㄘㄠ",白:"ㄅㄞ",朮:"ㄓㄨ",茯:"ㄈㄨ",苓:"ㄌㄧㄥ",川:"ㄔㄨㄢ",芎:"ㄑㄩㄥ",芍:"ㄕㄠ",藥:"ㄧㄠ",人:"ㄖㄣ",參:"ㄕㄣ",半:"ㄅㄢ",夏:"ㄒㄧㄚ",當:"ㄉㄤ",歸:"ㄍㄨㄟ",湯:"ㄊㄤ",散:"ㄙㄢ",丸:"ㄨㄢ",四:"ㄙ",物:"ㄨ",君:"ㄐㄩㄣ",子:"ㄗ",黃:"ㄏㄨㄤ",耆:"ㄑㄧ"};
+const zyOf=n=>[...n].every(c=>ZYMAP[c])?[...n].map(c=>ZYMAP[c]).join(""):"";
+const emptyMf=()=>({fName:"",fType:"單方",fProc:"",fZy:"",pItem:"",pMaker:"示範藥廠甲",pTrade:"",pPack:"",mName:"",vReason:""});let mf=emptyMf(),mtab="藥品",imported=false;
+const log=[];let confirmKey="";let seq=0,page="home",user=0,zyKey="",kind="全部",query="",detail=1,countZone="B";
+
+const $=s=>document.querySelector(s);
+const esc=v=>String(v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const spec=t=>`<span class="spec">${t}</span>`;
+const days=e=>Math.round((new Date(e+"T00:00:00")-TODAY)/864e5);
+const all=(it,z)=>it.lots.reduce((s,l)=>s+l[z],0);
+const good=(it,z)=>it.lots.reduce((s,l)=>s+(days(l.exp)<0?0:l[z]),0);
+const total=it=>good(it,"S")+good(it,"B")+good(it,"C");
+const fefo=(it,z)=>it.lots.filter(l=>l[z]>0&&days(l.exp)>=0).sort((a,b)=>a.exp.localeCompare(b.exp))[0];
+const sorted=()=>[...items].sort((a,b)=>{if(a.type!==b.type)return a.type==="單方"?-1:1;
+  for(let i=0;i<Math.max(a.zy.length,b.zy.length);i++){const d=ZY.indexOf(a.zy[i])-ZY.indexOf(b.zy[i]);if(d)return d}return 0});
+const byId=id=>items.find(i=>i.id===+id);
+const filtered=()=>sorted().filter(i=>i.active&&(kind==="全部"||i.type===kind)&&(!zyKey||i.zy[0]===zyKey));
+const findCard=s=>{const has=new Set(sorted().filter(i=>i.active&&(kind==="全部"||i.type===kind)).map(i=>i.zy[0]));
+ return card("找藥",`<div class="row seg">${["全部","單方","複方"].map(k=>`<button class="${k===kind?"on":""}" data-act="kind" data-id="${k}">${k}</button>`).join("")}</div>
+ <div class="row keys" style="margin-top:8px"><button class="${zyKey?"":"on"}" data-act="zy" data-id="">全</button>${[...ZY].map(k=>`<button class="${k===zyKey?"on":has.has(k)?"":"none"}" data-act="zy" data-id="${k}">${k}</button>`).join("")}</div>`,s)};
+const emptyForm=()=>({item:0,rProd:"",rLot:"",rExp:"",rSupplier:"",rDate:"2026-12-12",rC:"",rWhy:""});let rf=emptyForm(),rDraft=null;
+const emptyIni=()=>({item:0,iProd:"",iLot:"",iExp:"",iA:"",iS:"",iB:"",iC:""});let nf=emptyIni(),initOpen=true;
+const NOW="2026-12-12T17:00",BACK_PAGES=["open","refill","receive","adjust"];let back={on:false,at:""};
+const fmt=t=>t.replace("T"," ");
+const prodsOf=id=>products.filter(p=>p.item===id&&p.active);
+const backError=()=>{if(!back.on||!BACK_PAGES.includes(page))return "";if(!back.at)return "請填紙本紀錄的實際時間";
+  const h=(new Date(NOW)-new Date(back.at))/36e5;return h<0?"不可填未來時間":h>72?"超過可補登的 72 小時":""};
+const needRefill=()=>sorted().filter(i=>all(i,"S")===0&&good(i,"B")+good(i,"C")>0);
+const needOrder=()=>sorted().filter(i=>i.active&&i.rop>0&&total(i)+i.ordered<=i.rop);
+const upperList=()=>sorted().map(i=>({i,need:i.target-good(i,"B")})).filter(x=>x.i.target>0&&x.need>0&&good(x.i,"C")>0);
+const expiring=()=>items.flatMap(i=>i.lots.filter(l=>l.A+l.S+l.B+l.C>0&&days(l.exp)<=90).map(l=>({i,l,d:days(l.exp)}))).sort((a,b)=>a.d-b.d);
+const expTag=d=>d<0?`<span class="tag red">已過期 ${-d} 天</span>`:d<=30?`<span class="tag red">剩 ${d} 天</span>`:d<=60?`<span class="tag amber">剩 ${d} 天</span>`:d<=90?`<span class="tag amber">剩 ${d} 天</span>`:`<span class="tag teal">正常</span>`;
+
+function toast(msg,undo){const t=$("#toast");t.innerHTML=`<span>${esc(msg)}</span>${undo?`<button data-act="undo" data-id="${undo}">按錯了，沖銷</button>`:""}`;t.hidden=false;clearTimeout(t.timer);t.timer=setTimeout(()=>t.hidden=true,6000)}
+/* deltas: [lot, zone, n]；所有庫存變動只走這裡 */
+function post(type,it,deltas,note){
+  for(const [l,z,n] of deltas)if(l[z]+n<0){toast("庫存不足（E-STOCK-NEGATIVE）");return 0}
+  deltas.forEach(([l,z,n])=>l[z]+=n);
+  const late=back.on&&BACK_PAGES.includes(page);
+  log.unshift({id:++seq,type,it,deltas,note:note||"",by:USERS[user].n,done:false,at:late?back.at:NOW,late});return seq}
+function openNew(it){
+  const l=fefo(it,"S");
+  if(!l){toast(all(it,"S")>0?`${it.name} 原位那罐已過期，不可開封。請先到效期管理報廢`:`${it.name} 原位待用沒有罐。請先按「上方備用 → 原位待用」`);return 0}
+  const d=it.lots.filter(x=>x.A>0).map(x=>[x,"A",-x.A]);d.push([l,"S",-1],[l,"A",1]);
+  const id=post("開新罐",it,d,`原位待用 → 使用中・批號 ${l.no}`);
+  if(id)toast(`${it.name} 已開新罐，未開封剩 ${total(it)} 罐`,id);
+  return id}
+function moveUp(it){
+  if(all(it,"S")>0){toast(`${it.name} 原位已有一罐`);return}
+  const l=fefo(it,"B");if(!l){toast(`${it.name} 上方備用沒有可用的罐`);return}
+  const id=post("補位",it,[[l,"B",-1],[l,"S",1]],`上方備用 → 原位・批號 ${l.no}`);
+  if(id)toast(`${it.name} 已從上方備用移到原位待用`,id)}
+function refill(it,quiet){
+  if(all(it,"S")>0){quiet||toast("原位已有一罐（E-SPOT-OCCUPIED）");return}
+  const z=fefo(it,"B")?"B":fefo(it,"C")?"C":null;if(!z){quiet||toast(it.name+" 沒有可補的罐，請叫貨");return}
+  const l=fefo(it,z),id=post("補位",it,[[l,z,-1],[l,"S",1]],`${ZN[z]} → 原位・批號 ${l.no}`);
+  quiet||toast(it.name+" 已補位",id);return id}
+function reverse(id){
+  const m=log.find(x=>x.id===+id);if(!m||m.done)return;
+  if(user===3&&(m.type!=="到貨入庫"||m.by!==USERS[user].n)){toast("診所助理只能沖銷自己登錄的入庫");return}
+  /* 以整組異動的淨變化判斷（開新罐在 A 區同時有 -1 與 +1） */
+  const net=(z,l)=>m.deltas.reduce((s,d)=>s+(d[1]===z&&(!l||d[0]===l)?d[2]:0),0);
+  const bad=m.deltas.some(([l,z])=>l[z]-net(z,l)<0)||["A","S"].some(z=>net(z)<0&&all(m.it,z)-net(z)>1);
+  if(bad){toast("無法沖銷：請先沖銷後續異動（例如先沖補位，再沖開新罐）");return}
+  m.deltas.forEach(([l,z,n])=>l[z]-=n);m.done=true;
+  log.unshift({id:++seq,type:"沖銷",it:m.it,deltas:[],note:`沖銷 #${m.id} ${m.type}`,by:USERS[user].n,done:true,at:NOW});toast("已沖銷")}
+
+const tbl=(heads,rows)=>rows.length?`<div class="scroll"><table><thead><tr>${heads.map(h=>`<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`:`<p class="muted">目前沒有資料。</p>`;
+const card=(title,body,s)=>`<section class="card"><h2>${title}${s?spec(s):""}</h2>${body}</section>`;
+const sel=(id,opts,val)=>`<select id="${id}">${opts.map(([v,t])=>`<option value="${v}"${v==val?" selected":""}>${t}</option>`).join("")}</select>`;
+const itemOpts=()=>sorted().map(i=>[i.id,i.name]);
+
+const PAGES={
+home:["首頁",()=>{const e=expiring(),st=(p,n,t,c)=>`<button class="stat ${c}" data-act="go" data-id="${p}">${t}<strong>${n}</strong></button>`;
+ return `<div class="stats">${st("refill",needRefill().length,"待補位","amber")}${st("order",needOrder().length,"待叫貨","red")}${st("expiry",e.length,"90 天內到期／過期","amber")}</div>`
+ +card("需要優先處理",tbl(["藥名","事項"],[...e.filter(x=>x.d<0).map(x=>`<tr><td>${x.i.name}</td><td>${expTag(x.d)} 批號 ${esc(x.l.no)}，請下架報廢</td></tr>`),...needOrder().map(i=>`<tr><td>${i.name}</td><td>未開封剩 ${total(i)} 罐，叫貨點 ${i.rop}</td></tr>`)]),"spec-060 U1")
+ +card("近期異動",tbl(["類型","藥名","內容","人員"],log.slice(0,5).map(m=>`<tr><td>${m.type}</td><td>${m.it.name}</td><td>${esc(m.note)}</td><td>${m.by}</td></tr>`)),"spec-030 §1")}],
+open:["開新罐",()=>{const list=filtered();
+ return findCard("spec-060 §2")
+ +`<p class="muted">大數字＝未開封總量（原位＋上方＋中央），取代罐上手寫數字。${spec("spec-030 §3.1")}</p>
+ <div class="herbs">${list.map(i=>`<div class="herb"><h3>${i.name}<span class="tag gray">${i.type}</span></h3><div class="num">${total(i)}<span class="muted"> 罐未開封</span></div>
+ <div class="zones">${Object.keys(ZN).map(z=>`<div>${ZN[z]}<b>${all(i,z)}</b></div>`).join("")}</div>
+ <button class="pri" data-act="open" data-id="${i.id}">開新罐</button>
+ <button data-act="moveUp" data-id="${i.id}" style="width:100%;margin-top:8px">上方備用 → 原位待用${spec("spec-030 §3.2")}</button>
+ ${all(i,"S")===0?`<div class="row" style="margin-top:8px"><span class="tag amber">待補位</span></div>`:""}</div>`).join("")||'<p class="muted">沒有符合的藥品</p>'}</div>`}],
+refill:["待補位／上方補貨",()=>{const r=needRefill();
+ return card("待補位：上方備用 → 原位",`<p class="muted">這一單配完再做。依單方、複方與注音排序。</p>${tbl(["藥名","拿哪一批","從哪裡拿","未開封總量",""],r.map(i=>{const z=fefo(i,"B")?"B":"C",l=fefo(i,z);return `<tr><td><b>${i.name}</b></td><td>${esc(l.no)}<br><span class="muted">效期 ${l.exp}</span></td><td>${ZN[z]}・${i.type}區</td><td>${total(i)}</td><td><button class="pri" data-act="refill" data-id="${i.id}">已補位</button></td></tr>`}))}
+ ${r.length>1?`<p><button data-act="refillAll">全部已補位（${r.length} 項）</button></p>`:""}`,"spec-040 §2")
+ +card("上方備用區補貨：中央 → 上方（選用）",tbl(["藥名","上方現有","目標","建議",""],upperList().map(x=>`<tr><td>${x.i.name}</td><td>${good(x.i,"B")}</td><td>${x.i.target}</td><td>拿 ${Math.min(x.need,good(x.i,"C"))} 罐${x.need>good(x.i,"C")?' <span class="tag red">中央不足</span>':""}</td><td><button data-act="upper" data-id="${x.i.id}">完成</button></td></tr>`)),"spec-040 §3")}],
+order:["叫貨建議",()=>card("建議叫貨清單",`<p class="muted">到貨約 1～2 天。「已叫貨」只做標記，不增加庫存。</p>${tbl(["藥名","類型","未開封","叫貨點","建議叫",""],needOrder().map(i=>`<tr><td><b>${i.name}</b></td><td>${i.type}</td><td>${total(i)}${good(i,"S")?"":' <span class="tag amber">原位無待用</span>'}</td><td>${i.rop}</td><td>${i.upto-total(i)-i.ordered} 罐</td><td><button data-act="ordered" data-id="${i.id}">標記已叫貨</button></td></tr>`))}`,"spec-040 §4")
+ +card("已叫貨、未到貨",tbl(["藥名","罐數"],sorted().filter(i=>i.ordered).map(i=>`<tr><td>${i.name}</td><td>${i.ordered}</td></tr>`)))],
+search:["藥品查詢",()=>{const q=query.trim().toLowerCase(),list=sorted().filter(i=>!q||[i.name,...i.lots.flatMap(l=>[l.no,l.maker])].some(v=>v.toLowerCase().includes(q))),it=byId(detail);
+ return card("查詢",`<div class="row"><input id="q" placeholder="藥名、廠牌、批號" value="${esc(query)}"><button data-act="search">搜尋</button></div>
+ ${tbl(["藥名","類型",...Object.values(ZN),""],list.map(i=>`<tr><td>${i.name}</td><td>${i.type}</td>${Object.keys(ZN).map(z=>`<td>${all(i,z)}</td>`).join("")}<td><button data-act="detail" data-id="${i.id}">明細</button></td></tr>`))}`,"spec-060 U3")
+ +card(it.name+"　批次明細",tbl(["批號","廠牌","效期","狀態",...Object.values(ZN)],it.lots.map(l=>`<tr><td>${esc(l.no)}</td><td>${l.maker}</td><td>${l.exp}</td><td>${expTag(days(l.exp))}</td>${Object.keys(ZN).map(z=>`<td>${l[z]}</td>`).join("")}</tr>`)),"spec-060 U4")}],
+receive:["到貨入庫",()=>{const it=rf.item?byId(rf.item):null,list=it?prodsOf(it.id):[],short=rf.rExp&&days(rf.rExp)>=0&&days(rf.rExp)<180;
+ if(rDraft){const d=rDraft,i=byId(d.item);return card("送出前確認",tbl(["項目","內容"],[["藥品",i.name+"（"+i.type+"）"],["廠牌品項",esc(d.p.maker+"・"+d.p.trade+"・"+d.p.pack)],["批號",esc(d.no)],["有效期限",d.exp+"（剩 "+days(d.exp)+" 天）"],["供應商",esc(d.sup||"未填")],["到貨日",d.date],["放到",ZN.C+" "+d.c+" 罐"],...(d.why?[["短效期原因",esc(d.why)]]:[])].map(r=>`<tr><td>${r[0]}</td><td style="white-space:normal">${r[1]}</td></tr>`))
+  +d.warns.map(w=>`<p><span class="tag amber">${esc(w)}</span></p>`).join("")+`<p class="row"><button class="pri" data-act="receiveSubmit">確認送出</button><button data-act="receiveBack">返回修改</button></p>`,"spec-030 §2")}
+ return findCard("spec-060 §2")
+ +card("1. 點選藥品",`<div class="row seg">${filtered().map(i=>`<button class="${i.id===rf.item?"on":""}" data-act="pick" data-id="${i.id}">${i.name}</button>`).join("")||'<span class="muted">沒有符合的藥品</span>'}</div><p class="row"><button data-act="newItem">清單沒有？新增藥品</button><span class="muted">由調劑人員或藥師建檔</span></p>`)
+ +card("2. 登錄到貨",`<p>藥品：<b>${it?it.name+"（"+it.type+"）":"尚未選擇"}</b>${it&&!list.length?' <span class="tag amber">還沒有廠牌品項，請先到主資料新增</span>':""}</p>
+ <div class="row"><label>廠牌品項 ${sel("rProd",list.map(p=>[p.id,p.maker+"・"+p.trade+"・"+p.pack+(p.ok?"":"（對應未確認）")]),rf.rProd)}</label>
+ <label>批號 <input id="rLot" maxlength="30" value="${esc(rf.rLot)}"></label><label>有效期限 <input id="rExp" type="date" value="${esc(rf.rExp)}"></label><label>供應商 <input id="rSupplier" maxlength="40" value="${esc(rf.rSupplier)}"></label><label>到貨日 <input id="rDate" type="date" value="${esc(rf.rDate)}"></label></div>
+ <div class="row" style="margin-top:10px"><label>罐數 <input id="rC" type="number" min="1" style="width:90px" value="${esc(rf.rC)}"> 罐</label><span class="muted">到貨一律放${ZN.C}；要放上方備用請用調撥。</span></div>
+ <p class="row" id="rWhyRow" style="${short?"":"display:none"}"><span class="tag amber">剩餘效期不足 180 天</span><label>收貨原因 <input id="rWhy" maxlength="60" style="width:260px" value="${esc(rf.rWhy)}"></label></p>
+ <p class="row"><button class="pri" data-act="receive">下一步：確認內容</button><span class="muted">批號、效期必填，系統不代填。</span></p>`,"spec-030 §2")}],
+init:["期初建帳",()=>{
+ if(!initOpen)return card("期初建帳已結束",`<p class="muted">之後的庫存只能由到貨入庫、盤點等作業變動。再建期初會回 E-INIT-CLOSED。</p>`,"spec-030 §9");
+ const it=nf.item?byId(nf.item):null,list=it?prodsOf(it.id):[],done=sorted().filter(i=>i.active&&i.lots.some(l=>l.A+l.S+l.B+l.C>0)),todo=sorted().filter(i=>i.active&&!done.includes(i));
+ return `<div class="draft">期初建帳中：照現場實際罐數清點。已建帳 ${done.length} 種，尚未 ${todo.length} 種。</div>`+findCard("spec-030 §9")
+ +card("1. 點選藥品",`<div class="row seg">${filtered().map(i=>`<button class="${i.id===nf.item?"on":""}" data-act="ipick" data-id="${i.id}">${i.name}${done.includes(i)?" ✓":""}</button>`).join("")||'<span class="muted">沒有符合的藥品</span>'}</div><p class="muted">✓＝已有庫存。同一藥品有多個批號時，一批登錄一次。</p>`)
+ +card("2. 清點這一批",`<p>藥品：<b>${it?it.name+"（"+it.type+"）":"尚未選擇"}</b>${it?`　目前帳上：${Object.keys(ZN).map(z=>ZN[z]+" "+all(it,z)).join("、")}`:""}</p>
+ <div class="row"><label>廠牌品項 ${sel("iProd",list.map(p=>[p.id,p.maker+"・"+p.trade+"・"+p.pack]),nf.iProd)}</label><label>批號 <input id="iLot" maxlength="30" value="${esc(nf.iLot)}"></label><label>有效期限 <input id="iExp" type="date" value="${esc(nf.iExp)}"></label></div>
+ <div class="row" style="margin-top:10px">${Object.keys(ZN).map(z=>`<label>${ZN[z]} <input id="i${z}" type="number" min="0" ${z==="A"||z==="S"?'max="1"':""} style="width:80px" value="${esc(nf["i"+z])}"></label>`).join("")}</div>
+ <p class="row"><button class="pri" data-act="iniPost">登錄這一批</button><span class="muted">使用中、原位待用各最多 1 罐。</span></p>`,"spec-030 §9")
+ +card("尚未建帳",tbl(["藥名","類型"],todo.map(i=>`<tr><td>${i.name}</td><td>${i.type}</td></tr>`)))
+ +card("結束期初建帳",`<p class="muted">由管理者操作，結束後不能再開啟。</p><button data-act="closeInit">結束期初建帳</button>`,"spec-030 §9")}],
+expiry:["效期管理",()=>`<div class="card row"><label>報廢原因 <select id="dReason"><option>過期</option><option>破損</option><option>受潮變質</option><option>召回</option></select></label><span class="muted">按報廢後需再按一次確認，立即扣庫存。</span></div>`+card("90 天內到期與已過期",tbl(["藥名","批號","廠牌","效期","狀態","所在位置",""],expiring().map(({i,l,d})=>{const where=Object.keys(ZN).filter(z=>l[z]).map(z=>`${ZN[z]} ${l[z]}`).join("、");
+ return `<tr><td>${i.name}</td><td>${esc(l.no)}</td><td>${l.maker}</td><td>${l.exp}</td><td>${expTag(d)}</td><td style="white-space:normal">${where}</td><td><div class="row" style="min-width:230px">${Object.keys(ZN).filter(z=>l[z]).map(z=>`<button data-act="dispose" data-id="${i.id}|${esc(l.no)}|${z}">報廢${ZN[z]}</button>`).join("")}</div></td></tr>`})),"spec-050 §4")],
+adjust:["盤點・調撥",()=>
+ card("盤點",`<div class="row seg">${Object.keys(ZN).map(z=>`<button class="${z===countZone?"on":""}" data-act="zone" data-id="${z}">${ZN[z]}</button>`).join("")}</div>
+ ${tbl(["藥名","批號","實盤罐數"],sorted().flatMap(i=>i.lots.filter(l=>l[countZone]>0).map(l=>`<tr><td>${i.name}</td><td>${esc(l.no)}</td><td><input type="number" min="0" style="width:100px" class="cnt" data-item="${i.id}" data-lot="${esc(l.no)}"></td></tr>`)))}
+ <p class="row"><label>差異原因 <select id="cReason"><option value="">請選擇</option><option>漏登記</option><option>破損</option><option>找不到</option><option>其他</option></select></label><button class="pri" data-act="count">送出並更新庫存</button> <span class="muted">帳面數量隱藏（盲盤）。空白列不列入。</span></p>`,"spec-030 §8")
+ +card("調撥",`<div class="row"><label>藥品 ${sel("tItem",itemOpts())}</label><label>從 ${sel("tFrom",[["C",ZN.C],["B",ZN.B],["S",ZN.S]])}</label><label>到 ${sel("tTo",[["B",ZN.B],["C",ZN.C],["S",ZN.S]])}</label><button data-act="transfer">調撥 1 罐</button></div>`,"spec-030 §4")],
+master:["主資料與目標量",()=>{
+ const tabs=`<div class="card row seg">${["藥品","廠牌品項","匯入","叫貨設定"].map(t=>`<button class="${t===mtab?"on":""}" data-act="mtab" data-id="${t}">${t}</button>`).join("")}</div>`;
+ const opt=(a,v)=>a.map(x=>[x,x]),state=a=>a?'<span class="tag teal">啟用</span>':'<span class="tag gray">已停用</span>';
+ const inp=(id,label,extra="")=>`<label>${label} <input id="${id}" value="${esc(mf[id])}" ${extra}></label>`;
+ if(mtab==="藥品")return tabs+card("新增藥品",`<div class="row">${inp("fName","藥名",'maxlength="30"')}<label>類型 ${sel("fType",opt(["單方","複方"]),mf.fType)}</label><label>炮製 ${sel("fProc",[["","未標示"],...opt(["生","炙","炒","薑製","酒製","鹽製"])],mf.fProc)}</label>${inp("fZy","注音排序",'placeholder="留空自動帶入"')}<button class="pri" data-act="addItem">新增</button></div><p class="muted">同藥名、同類型、同炮製不可重複。藥名與炮製建立後不能改，打錯請停用後重建。注音表沒有的字，需自己填。</p>`,"spec-020 §1")
+  +card("藥品清單",tbl(["代碼","藥名","炮製","類型","注音","狀態",""],sorted().map(i=>`<tr><td>HB-${String(i.id).padStart(4,"0")}</td><td>${esc(i.name)}</td><td>${i.proc||'<span class="muted">未標示</span>'}</td><td>${i.type}</td><td><input class="zyEdit" data-id="${i.id}" value="${esc(i.zy)}" style="width:150px"></td><td>${state(i.active)}</td><td><button data-act="saveZy" data-id="${i.id}">存注音</button> <button data-act="toggleItem" data-id="${i.id}">${i.active?"停用":"啟用"}</button></td></tr>`)),"spec-020 §4");
+ if(mtab==="廠牌品項")return tabs+card("新增廠牌品項",`<div class="row"><label>藥品 ${sel("pItem",[["","請選擇"],...sorted().filter(i=>i.active).map(i=>[i.id,i.name+(i.proc?"（"+i.proc+"）":"")])],mf.pItem)}</label><label>製造商 ${sel("pMaker",opt(mfrs),mf.pMaker)}</label>${inp("pTrade","商品名稱（照包裝抄）",'maxlength="60"')}${inp("pPack","包裝規格",'placeholder="200 g" style="width:100px"')}<button class="pri" data-act="addProd">新增</button></div>
+   <div class="row" style="margin-top:10px">${inp("mName","清單沒有的製造商",'maxlength="40"')}<button data-act="addMfr">新增製造商</button></div>`,"spec-020 §2")
+  +card("廠牌品項清單",`${tbl(["選取","藥品","製造商","商品名稱","包裝","對應","狀態",""],products.map(p=>`<tr><td>${p.ok||!p.active?"":`<input type="checkbox" class="chk" value="${p.id}" style="min-height:auto;width:22px;height:22px">`}</td><td>${esc(byId(p.item).name)}</td><td>${esc(p.maker)}</td><td>${esc(p.trade)}</td><td>${esc(p.pack)}</td><td>${p.ok?'<span class="tag teal">已確認可替代</span>':'<span class="tag amber">對應未確認</span>'}</td><td>${state(p.active)}</td><td>${p.ok?`<button data-act="revoke" data-id="${p.id}">撤回確認</button> `:""}<button data-act="toggleProd" data-id="${p.id}">${p.active?"停用":"啟用"}</button></td></tr>`))}
+   <div class="row" style="margin-top:10px"><button class="pri" data-act="confirm">藥師確認勾選的品項</button>${inp("vReason","撤回原因",'maxlength="60"')}</div>`,"spec-020 §2.1");
+ if(mtab==="匯入")return tabs+card("從檔案匯入藥品與廠牌品項",`<p class="muted">接受 CSV 或 Excel（.xlsx）。欄位依序：藥名、類型、炮製、注音、製造商、商品名稱、包裝規格、單位。含公式的列不收；已存在的列略過；匯入的品項一律「對應未確認」。</p><div class="row"><input type="file" accept=".csv,.xlsx"><button class="pri" data-act="importDemo">匯入（示範結果）</button></div>`,"spec-020 §5")
+  +(imported?card("匯入結果",`<p><span class="tag teal">新增 18 列</span> <span class="tag gray">略過 2 列</span> <span class="tag red">失敗 2 列</span></p>`+tbl(["列號","原因"],['<tr><td>7</td><td>製造商「示範藥廠丁」尚未建立</td></tr>','<tr><td>12</td><td>缺注音：「蜱」不在注音表，請在「注音」欄填寫</td></tr>'])):"");
+ return tabs+card("叫貨設定",tbl(["藥名","類型","叫貨點","叫到幾罐","上方目標"],sorted().filter(i=>i.active).map(i=>`<tr><td>${esc(i.name)}</td><td>${i.type}</td>${["rop","upto","target"].map(f=>`<td><input type="number" min="0" style="width:80px" class="par" data-id="${i.id}" data-f="${f}" value="${i[f]}"></td>`).join("")}</tr>`))+`<p class="row"><button class="pri" data-act="savePar">儲存叫貨設定</button></p>`,"spec-040 §1")}],
+log:["異動紀錄",()=>card("全部異動",tbl(["#","發生時間","類型","藥名","內容","人員",""],log.map(m=>`<tr><td>${m.id}</td><td>${fmt(m.at)}${m.late?' <span class="tag amber">補登</span>':""}</td><td>${m.type}</td><td>${m.it.name}</td><td>${esc(m.note)}</td><td>${m.by}</td><td>${m.done?'<span class="tag gray">不可沖銷</span>':`<button data-act="undo" data-id="${m.id}">沖銷</button>`}</td></tr>`)),"spec-030 §5")],
+settings:["參數與帳號",()=>card("系統參數",tbl(["項目","目前值"],[["效期提醒天數","90、60、30"],["到貨剩餘效期需註記","少於 180 天"],["可補登時數","72 小時"]].map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`)),"spec-010 §3")+card("帳號",tbl(["姓名","角色"],USERS.map(u=>`<tr><td>${u.n}</td><td>${u.r}</td></tr>`)),"spec-010 §1")]
+};
+function render(){
+ const badge={refill:needRefill().length,order:needOrder().length};
+ $("#nav").innerHTML="<b>藥匣</b>"+Object.entries(PAGES).map(([k,[t]])=>`<button class="${k===page?"on":""}" data-act="go" data-id="${k}">${t}${badge[k]?`<span class="tag amber">${badge[k]}</span>`:""}</button>`).join("");
+ $("#title").textContent=PAGES[page][0];
+ const bar=!BACK_PAGES.includes(page)?"":back.on?`<div class="draft row">補登中：以下作業記為紙本紀錄的時間 <input id="bAt" type="datetime-local" value="${esc(back.at)}"> <button data-act="backOff">結束補登</button><span>限 72 小時內；換頁自動結束。${spec("spec-030 §6")}</span></div>`:`<p class="row"><button data-act="backOn">補登紙本紀錄</button></p>`;
+ $("#view").innerHTML=bar+PAGES[page][1]();}
+
+const ACT={
+ go:id=>{imported=false;page=id;kind="全部";zyKey="";back={on:false,at:""};rDraft=null;confirmKey=""},pick:id=>{rf.item=+id;rf.rProd=""},
+ backOn:()=>{back={on:true,at:""}},backOff:()=>{back={on:false,at:""}},
+ newItem:()=>{if(user>1)return toast("新增藥品由調劑人員或藥師處理，請他們建檔後再入庫");page="master";mtab="藥品";back={on:false,at:""}},kind:id=>{kind=id},zy:id=>{zyKey=id},zone:id=>{countZone=id},detail:id=>{detail=+id},search:()=>{query=$("#q").value},
+ open:id=>{openNew(byId(id))},
+ moveUp:id=>{moveUp(byId(id))},refill:id=>{refill(byId(id))},
+ refillAll:()=>{const r=needRefill();r.forEach(i=>refill(i,true));toast(`已補位 ${r.length} 項`)},
+ undo:id=>{String(id).split(",").forEach(reverse)},
+ upper:id=>{const it=byId(id);let n=it.target-good(it,"B");while(n-->0&&fefo(it,"C")){const l=fefo(it,"C");post("上方補貨",it,[[l,"C",-1],[l,"B",1]],`中央 → 上方・批號 ${l.no}`)}toast(it.name+" 上方補貨完成")},
+ ordered:id=>{const i=byId(id);i.ordered=i.upto-total(i);toast(i.name+" 已標記叫貨")},
+ receive:()=>{if(!rf.item)return toast("請先點選藥品");const it=byId(rf.item),list=prodsOf(it.id),p=list.find(x=>x.id===+rf.rProd)||list[0];
+  if(!p)return toast("請先新增廠牌品項");const no=rf.rLot.trim(),exp=rf.rExp,c=Number(rf.rC||0);
+  if(!no||!exp)return toast("批號與有效期限必填（E-EXPIRY-REQUIRED）");if(days(exp)<0)return toast("已過期，拒收");
+  if(!Number.isInteger(c)||c<1)return toast("請輸入罐數");
+  if(!rf.rDate||days(rf.rDate)>0)return toast("請填到貨日（不可填未來）");
+  const why=days(exp)<180?rf.rWhy.trim():"";if(days(exp)<180&&!why)return toast("剩餘效期不足 180 天，請填收貨原因");
+  const warns=[];if(days(exp)>3650)warns.push("效期超過 10 年，請再確認是否打錯");
+  if(it.lots.some(l=>l.maker===p.maker&&l.no===no&&l.exp!==exp))warns.push("同批號已有不同效期，將建立為不同批次");
+  rDraft={item:it.id,p,no,exp,c,why,sup:rf.rSupplier.trim(),date:rf.rDate,warns}},
+ receiveBack:()=>{rDraft=null},
+ receiveSubmit:()=>{const d=rDraft,it=byId(d.item);let l=it.lots.find(x=>x.no===d.no&&x.exp===d.exp&&x.maker===d.p.maker);if(!l){l=lot(d.no,d.p.maker,d.exp,0,0,0,0);it.lots.push(l)}
+  const moves=[[l,"C",d.c]];
+  const id=post("到貨入庫",it,moves,`${moves.map(m=>m[2]+" 罐 → "+ZN[m[1]]).join("、")}・批號 ${d.no}・到貨 ${d.date}${d.sup?"・"+d.sup:""}${d.why?"・短效期原因："+d.why:""}`);
+  it.ordered=Math.max(0,it.ordered-d.c);toast(`${it.name} 入庫 ${d.c} 罐`,id);rDraft=null;rf=emptyForm()},
+ ipick:id=>{nf=emptyIni();nf.item=+id},
+ iniPost:()=>{if(user>1)return toast("期初清點由調劑人員或藥師登錄");if(!initOpen)return toast("期初建帳已結束（E-INIT-CLOSED）");if(!nf.item)return toast("請先點選藥品");
+  const it=byId(nf.item),list=prodsOf(it.id),p=list.find(x=>x.id===+nf.iProd)||list[0];if(!p)return toast("請先新增廠牌品項");
+  const no=nf.iLot.trim(),exp=nf.iExp;if(!no||!exp)return toast("批號與有效期限必填（E-EXPIRY-REQUIRED）");
+  const n=Object.keys(ZN).map(z=>[z,Number(nf["i"+z]||0)]);if(n.some(([,v])=>!Number.isInteger(v)||v<0))return toast("罐數要填 0 以上的整數");
+  if(!n.some(([,v])=>v))return toast("請輸入罐數");const full=n.find(([z,v])=>(z==="A"||z==="S")&&v&&all(it,z)+v>1);if(full)return toast(`${ZN[full[0]]}最多 1 罐（E-SPOT-OCCUPIED）`);
+  let l=it.lots.find(x=>x.no===no&&x.exp===exp&&x.maker===p.maker);if(!l){l=lot(no,p.maker,exp,0,0,0,0);it.lots.push(l)}
+  const moves=n.filter(([,v])=>v).map(([z,v])=>[l,z,v]);
+  const id=post("期初",it,moves,`${moves.map(m=>ZN[m[1]]+" "+m[2]).join("、")}・批號 ${no}`);
+  toast(`${it.name} 期初已登錄${days(exp)<0?"（此批已過期，請到效期管理報廢）":""}`,id);nf=emptyIni()},
+ closeInit:()=>{if(user!==2)return toast("只有管理者可以結束期初建帳");if(confirmKey!=="init"){confirmKey="init";return toast("再按一次，確認結束期初建帳（之後不能再開啟）")}confirmKey="";initOpen=false;toast("期初建帳已結束")},
+ dispose:key=>{const [iid,no,z]=key.split("|"),it=byId(iid),l=it.lots.find(x=>x.no===no);
+  if(user>1)return toast("報廢由調劑人員或藥師操作");
+  if(confirmKey!==key){confirmKey=key;return toast(`再按一次，確認丟棄 ${it.name} ${ZN[z]} ${l[z]} 罐`)}
+  confirmKey="";const why=$("#dReason").value,id=post("報廢",it,[[l,z,-l[z]]],`${ZN[z]}・批號 ${no}・原因：${why}`);if(id)toast(`${it.name} 已報廢`,id)},
+ count:()=>{const why=$("#cReason").value,rows=[];document.querySelectorAll(".cnt").forEach(el=>{if(el.value==="")return;const it=byId(el.dataset.item),l=it.lots.find(x=>x.no===el.dataset.lot),v=Number(el.value),n=v-l[countZone];
+   if(n&&Number.isInteger(n)&&v>=0)rows.push({it,l,n})});
+  if(!rows.length)return toast("沒有差異");if(!why)return toast("請選擇差異原因");
+  rows.forEach(r=>post("盤點調整",r.it,[[r.l,countZone,r.n]],`${ZN[countZone]} ${r.n>0?"+":""}${r.n} 罐・批號 ${r.l.no}・原因：${why}`));toast(`已更新 ${rows.length} 筆庫存`)},
+ transfer:()=>{const it=byId($("#tItem").value),f=$("#tFrom").value,t=$("#tTo").value,l=fefo(it,f);
+  if(f===t)return toast("來源與目的相同");if(!l)return toast("來源沒有可用的罐");if(t==="S"&&all(it,"S"))return toast("原位已有一罐（E-SPOT-OCCUPIED）");
+  toast("調撥完成",post("調撥",it,[[l,f,-1],[l,t,1]],`${ZN[f]} → ${ZN[t]}・批號 ${l.no}`))},
+ confirm:()=>{if(user!==1)return toast("只有藥師可以確認");const c=[...document.querySelectorAll(".chk:checked")];if(!c.length)return toast("請先勾選品項");c.forEach(el=>products.find(p=>p.id===+el.value).ok=true);toast(`已確認 ${c.length} 項`)},
+ revoke:id=>{if(user!==1)return toast("只有藥師可以撤回");if(!mf.vReason.trim())return toast("請填寫撤回原因");products.find(p=>p.id===+id).ok=false;mf.vReason="";toast("已撤回確認")},
+ mtab:id=>{mtab=id},
+ addItem:()=>{if(user>1)return toast("由調劑人員或藥師建立");const n=mf.fName.trim(),zy=mf.fZy.trim()||zyOf(n);if(!n)return toast("請填藥名");
+  if(items.some(i=>i.name===n&&i.type===mf.fType&&i.proc===mf.fProc))return toast("這個藥品已經存在");if(!zy)return toast("注音表沒有這個藥名的字，請填注音");
+  const similar=items.filter(i=>i.name===n);const it=item(items.length+1,n,mf.fType,zy,0,0,0,false,[]);it.active=true;it.proc=mf.fProc;items.push(it);mf=emptyMf();toast(similar.length?`已新增。注意：另有同名藥品（炮製不同視為不同藥品）`:"已新增")},
+ saveZy:id=>{if(user>1)return toast("由調劑人員或藥師修改");const v=document.querySelector(`.zyEdit[data-id="${id}"]`).value.trim();if(!v)return toast("注音不可空白");byId(id).zy=v;toast("已儲存")},
+ toggleItem:id=>{if(user!==1)return toast("只有藥師可以停用或啟用");const i=byId(id);if(i.active&&products.some(p=>p.item===i.id&&p.active))return toast("請先停用它底下的廠牌品項");i.active=!i.active;toast(i.active?"已啟用":"已停用")},
+ addMfr:()=>{if(user>1)return toast("由調劑人員或藥師建立");const n=mf.mName.trim();if(!n)return toast("請填製造商名稱");if(mfrs.includes(n))return toast("這個製造商已經存在");mfrs.push(n);mf.pMaker=n;mf.mName="";toast("已新增製造商")},
+ addProd:()=>{if(user>1)return toast("由調劑人員或藥師建立");const t=mf.pTrade.trim(),k=mf.pPack.trim();if(!mf.pItem||!t||!k)return toast("藥品、商品名稱、包裝規格都要填");
+  if(products.some(p=>p.maker===mf.pMaker&&p.trade===t&&p.pack===k))return toast("這個廠牌品項已經存在");products.push({id:products.length+1,item:+mf.pItem,maker:mf.pMaker,trade:t,pack:k,ok:false,active:true});mf=emptyMf();toast("已新增，狀態為對應未確認")},
+ toggleProd:id=>{if(user!==1)return toast("只有藥師可以停用或啟用");const p=products.find(x=>x.id===+id),i=byId(p.item);
+  if(p.active&&i.lots.some(l=>l.maker===p.maker&&l.A+l.S+l.B+l.C>0))return toast("還有庫存，不能停用");p.active=!p.active;toast(p.active?"已啟用":"已停用")},
+ importDemo:()=>{if(user>1)return toast("由調劑人員或藥師匯入");imported=true},
+ savePar:()=>{if(user<2)return toast("叫貨點與目標量由診所助理設定，請切換使用者");document.querySelectorAll(".par").forEach(el=>byId(el.dataset.id)[el.dataset.f]=Math.max(0,Math.floor(Number(el.value)||0)));toast("已儲存")}
+};
+const BLOCK_ASSISTANT=["open","moveUp","refill","refillAll","upper","dispose","count","transfer","confirm","revoke","addItem","saveZy","toggleItem","addMfr","addProd","toggleProd","importDemo","iniPost","closeInit"];
+const STOCK_ACTS=["open","moveUp","refill","refillAll","upper","transfer","receiveSubmit"];
+document.addEventListener("click",e=>{const b=e.target.closest("[data-act]");if(!b)return;
+ if(user===3&&BLOCK_ASSISTANT.includes(b.dataset.act))return toast("診所助理沒有這項權限");
+ const late=STOCK_ACTS.includes(b.dataset.act)&&backError();if(late)return toast(late);
+ const keep=b.dataset.act==="count"?[...document.querySelectorAll(".cnt")].map(x=>x.value):null,why=$("#dReason")?.value,cwhy=$("#cReason")?.value,before=log.length;
+ ACT[b.dataset.act](b.dataset.id);render();
+ if(keep&&log.length===before){document.querySelectorAll(".cnt").forEach((x,i)=>x.value=keep[i]);if($("#cReason"))$("#cReason").value=cwhy}
+ if(why&&$("#dReason"))$("#dReason").value=why});
+document.addEventListener("input",e=>{const k=e.target.id;if(k in rf)rf[k]=e.target.value;if(k in nf)nf[k]=e.target.value;if(k in mf)mf[k]=e.target.value;if(k==="bAt")back.at=e.target.value});
+/* 效期改動後顯示或收起短效期原因欄；不重繪整頁，以免打斷日期輸入 */
+document.addEventListener("input",e=>{if(e.target.id==="rExp"){const d=e.target.value?days(e.target.value):NaN;$("#rWhyRow").style.display=d>=0&&d<180?"":"none"}});
+$("#user").innerHTML=USERS.map((u,i)=>`<option value="${i}">${u.n}（${u.r}）</option>`).join("");
+$("#user").onchange=e=>{user=+e.target.value};
+$("#specToggle").onchange=e=>document.body.classList.toggle("show-spec",e.target.checked);
+render();
+</script>
+</body>
+</html>
